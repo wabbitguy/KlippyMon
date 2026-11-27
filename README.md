@@ -127,8 +127,7 @@ http://klippymon.local
 
 KlippyMon has a built-in web interface accessible from any browser on your local network at `http://klippymon.local` or the IP address shown on the display.
 
-<img width="640" alt="KlippyMon_WEBUI" src="https://github.com/user-attachments/assets/19da949a-b85f-485f-8b9f-872f295b5f76" />
-
+<img width="535" alt="image" src="https://github.com/user-attachments/assets/09df8ddf-dc00-4b36-8d88-a73580af3c64" />
 
 > **Tip:** If `klippymon.local` doesn't work on your network, use the IP address shown on the KlippyMon display when it is waiting for your printer to come online. It will be shown at the bottom of the screen, for example: `KlippyMon 192.168.1.45`
 
