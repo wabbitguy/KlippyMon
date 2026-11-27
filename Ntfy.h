@@ -21,18 +21,20 @@ static float ntfyLastX = 0.0f, ntfyLastY = 0.0f, ntfyLastZ = 0.0f, ntfyLastE = 0
 struct NtfyMsg {
   char url[128];
   char token[48];
-  char title[32];
+  char title[96];
   char priority[10];
   char message[128];
 };
 QueueHandle_t ntfyQueue = nullptr;
+extern String printerName;  // in KlippyMon.ino
 
 void ntfySend(const char* message, const char* title, const char* priority) {
   if (!ntfyEnabled || !ntfyQueue) return;
   NtfyMsg m;
   snprintf(m.url, sizeof(m.url), "%s/%s", ntfyServer.c_str(), ntfyTopic.c_str());
   strlcpy(m.token,    ntfyToken.c_str(), sizeof(m.token));
-  strlcpy(m.title,    title,             sizeof(m.title));
+  if (printerName != "") snprintf(m.title, sizeof(m.title), "%s: %s", printerName.c_str(), title);  // which printer
+  else strlcpy(m.title, title, sizeof(m.title));
   strlcpy(m.priority, priority,          sizeof(m.priority));
   strlcpy(m.message,  message,           sizeof(m.message));
   xQueueSend(ntfyQueue, &m, 0);

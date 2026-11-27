@@ -9,7 +9,7 @@
 
 //#define FORMAT_LittleFS  // Wipe LittleFS and all files! Disable after use.
 
-#define VERSION "v4.2"
+#define VERSION "v4.3"
 #define hostNameCYD "KlippyMon"
 #define CONFIG "/config.txt"  // pre-4.2 settings, read once then moved to NVS
 
@@ -35,6 +35,7 @@
 #define belowClockY 44  // start of area below clock, used for fillRect clears
 #define chamberX 32     // for display a chamber temp if you have one
 #define chamberY 195    // ditto
+#define toolLabelY 138  // active tool, in the nozzle gauge's bottom gap
 // ---------------- RGB LED ----------------
 #define RED_PIN 22
 #define GREEN_PIN 16
@@ -49,11 +50,13 @@ TFT_eSPI tft = TFT_eSPI();
 // ---------------- PRINTER STATE ----------------
 bool foundPrinter = false;
 String printerName = "";
+char netName[33] = hostNameCYD;  // CYD's network name: Fluidd name, else KlippyMon
 
 String printState;
 float progress, nozzleTemp, nozzleTarget, bedTemp, bedTarget, printDuration, totalDuration;
 uint16_t progressPercent;
 uint16_t lastNozzleTemp = 9999, lastBedTemp = 9999, lastProgress = 9999;
+int8_t activeTool = -1;  // T0-T3, -1 = single tool
 
 bool greenON = true;
 bool greenOFF = false;
@@ -94,6 +97,7 @@ struct PrinterData {
   float progress, nozzleTemp, nozzleTarget, bedTemp, bedTarget, printDuration, totalDuration;
   float toolX, toolY, toolZ, toolE;
   float chamberTemp, chamberTarget;
+  int8_t tool;   // active tool, -1 = single tool
   uint32_t seq;  // bumped after every poll
 };
 
@@ -108,6 +112,8 @@ volatile bool thumbDone = false;
 #define NET_POLL_NOW 0x01
 #define NET_THUMB 0x02
 #define NET_STACK 12288
+#define SETUP_GAP_MS 3000  // between setup requests
+#define SETUP_TRIES 3
 
 // ---------------- SCREEN SAVER ----------------
 #define matrixTopY 48
@@ -147,7 +153,10 @@ void handleGaugeHeadings();
 void handleGauge(uint8_t whichGauge, int16_t gaugeValue);
 void setRGB(bool redLevel, bool greenLevel, bool blueLevel);
 void netTask(void *param);
-String fetchHostName(const String &base);
+String fetchPrinterName(const String &base, String &fluidd);
+String cleanNetName(const String &s);
+void applyNetName(const String &fluidd);
+void drawFitted(String s, int16_t y);
 String buildQueryURL(const String &base);
 void serviceThumbnail(const String &ip, const String &port);
 uint8_t *fetchThumbnail(const String &ip, const String &port, const String &rawPath, int &len);
@@ -185,7 +194,9 @@ int8_t getWifiQuality();
 void handle_OnConnect();
 void drawVersionString();
 int pngDraw(PNGDRAW *pDraw);
-void fetchPrinterLimits(const String &base);          // get the printers default limits
+bool fetchPrinterLimits(const String &base);          // get the printers default limits
+bool fetchPrinterObjects(const String &base);         // chamber sensor, extra tools
+void runSetupStep(const String &base, uint8_t &step, uint8_t &tries, TickType_t &at);
 String ntfyServerDisplay();                           // cleans up the URL for local host server
 void beginHTTP(HTTPClient &http, const String &url);  // timeouts for http
 
@@ -234,7 +245,7 @@ void setup() {
   setRGB(0, 0, 0);
 
   WiFiManager wifiManager;
-  wifiManager.setHostname("KlippyMon");
+  wifiManager.setHostname(netName);
   wifiManager.setAPCallback(configModeCallback);
   wifiManager.setBreakAfterConfig(true);
   wifiManager.setConfigPortalTimeout(PORTAL_TIMEOUT_MINUTES * 60);  // router may still be booting after a power cut
@@ -247,8 +258,8 @@ void setup() {
     delay(500);
   }
 
-  WiFi.hostname(hostNameCYD);
-  MDNS.begin(hostNameCYD);
+  WiFi.hostname(netName);
+  MDNS.begin(netName);
 
   server.on("/", handle_OnConnect);
   server.on("/updatePrinterInfo", handlePrinterUpdate);
@@ -428,6 +439,10 @@ void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
       tft.fillCircle(40, gaugeY, 20, TFT_BLACK);
       tft.setTextColor((nozzleTarget != 0) ? TFT_RED : TFT_WHITE, TFT_BLACK);
       tft.drawString(String(gaugeValue), 40, dataY, 2);
+      if (activeTool >= 0) {  // multi-tool printers only
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.drawString("T" + String(activeTool), 40, toolLabelY, 2);
+      }
       break;
 
     case progressGauge:
@@ -471,7 +486,9 @@ void handlePrinterOffLine() {
     if (showSleep == false) {
       tft.fillRect(0, belowClockY, 239, SCREEN_H - belowClockY, TFT_BLACK);
       drawBmp(LittleFS, OFFLINE_IMAGE, 27, belowClockY + 4);
-      String ipaddress = "KlippyMon " + WiFi.localIP().toString();
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
+      String ipaddress = String(netName) + " " + WiFi.localIP().toString();
+      xSemaphoreGive(dataMutex);
       tft.setTextColor(TFT_WHITE, TFT_BLACK);
       tft.setTextDatum(BC_DATUM);
       tft.drawString(ipaddress, 120, versionY - 16, 2);
@@ -484,7 +501,7 @@ void handlePrinterOffLine() {
     tft.loadFont(AA_FONT_SMALL, LittleFS);
     tft.setTextColor(TFT_GREEN, TFT_BLACK);
     tft.setTextDatum(BC_DATUM);
-    tft.drawString(printerName, 120, printerNameY);
+    drawFitted(printerName, printerNameY);  // centred, or cut to fit
     tft.unloadFont();
     handleGaugeHeadings();
     drawVersionString();
@@ -558,6 +575,10 @@ void beginHTTP(HTTPClient &http, const String &url) {
 void netTask(void *param) {
   PrinterData d = {};
   uint8_t failCount = 0;
+  uint8_t setupStep = 0;  // 1 = objects, 2 = limits, 0 = done
+  uint8_t setupTries = 0;
+  TickType_t setupAt = 0;
+  bool thumbPending = false;  // thumbnail waits for setup
 
   for (;;) {
     TickType_t cycleStart = xTaskGetTickCount();
@@ -575,11 +596,21 @@ void netTask(void *param) {
       failCount = 0;
       hasChamber = false;
       chamberSensorName = "";
+      extraExtruders = "";
+      setupStep = 0;
+      thumbPending = false;
     }
 
     if (d.name == "") {
-      d.name = fetchHostName(base);  // GET /printer/info
-      if (d.name != "") fetchPrinterLimits(base);  // max temps, chamber sensor
+      setupStep = 0;
+      String fluidd;
+      d.name = fetchPrinterName(base, fluidd);  // Fluidd name, else hostname
+      if (d.name != "") {  // found: rest of setup follows on its own timer
+        applyNetName(fluidd);
+        setupStep = 1;
+        setupTries = 0;
+        setupAt = xTaskGetTickCount() + pdMS_TO_TICKS(SETUP_GAP_MS);
+      }
     }
 
     d.ok = false;
@@ -613,10 +644,23 @@ void netTask(void *param) {
     TickType_t nextPoll = cycleStart + pdMS_TO_TICKS(thePollTime * 1000UL);
     for (;;) {
       TickType_t ticks = xTaskGetTickCount();
+      if (setupStep && d.name != "" && (int32_t)(setupAt - ticks) <= 0) {
+        runSetupStep(base, setupStep, setupTries, setupAt);
+        if (!setupStep && thumbPending) {  // setup done, fetch the waiting thumbnail
+          thumbPending = false;
+          serviceThumbnail(ip, port);
+        }
+        continue;
+      }
       if ((int32_t)(nextPoll - ticks) <= 0) break;
+      TickType_t wake = nextPoll;
+      if (setupStep && d.name != "" && (int32_t)(setupAt - wake) < 0) wake = setupAt;
       uint32_t bits = 0;
-      if (xTaskNotifyWait(0, UINT32_MAX, &bits, nextPoll - ticks) == pdFALSE) break;
-      if (bits & NET_THUMB) serviceThumbnail(ip, port);  // download the requested thumbnail
+      if (xTaskNotifyWait(0, UINT32_MAX, &bits, wake - ticks) == pdFALSE) continue;  // timed out, recheck
+      if (bits & NET_THUMB) {
+        if (setupStep && d.name != "") thumbPending = true;
+        else serviceThumbnail(ip, port);  // download the requested thumbnail
+      }
       if (bits & NET_POLL_NOW) break;
     }
   }
@@ -644,10 +688,11 @@ bool lastJobCancelled(const String &base) {
 }
 
 // ============================================================
-//  FIND PRINTER HOSTNAME
+//  FIND PRINTER NAME
 // ============================================================
-String fetchHostName(const String &base) {
+String fetchPrinterName(const String &base, String &fluidd) {
   String name = "";
+  fluidd = "";
   if (WiFi.status() == WL_CONNECTED) {
     setRGB(0, greenON, 0);
     HTTPClient http;
@@ -662,9 +707,60 @@ String fetchHostName(const String &base) {
       }
     }
     http.end();
+    if (name != "") {  // printer is up, use the name set in Fluidd if there is one
+      beginHTTP(http, base + "/server/database/item?namespace=fluidd&key=uiSettings.general.instanceName");
+      if (http.GET() == 200) {
+        JsonDocument doc;
+        if (!deserializeJson(doc, http.getString())) {
+          fluidd = doc["result"]["value"] | "";
+          fluidd.trim();
+          if (fluidd != "") name = fluidd;
+        }
+      }
+      http.end();
+    }
     setRGB(0, greenOFF, 0);
   }
   return name;
+}
+
+// Fluidd name as a hostname: letters, digits and dashes, max 32
+String cleanNetName(const String &s) {
+  String out = "";
+  for (char c : s) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) out += c;
+    else if ((c == ' ' || c == '-' || c == '_') && out.length() && !out.endsWith("-")) out += '-';
+    if (out.length() >= 32) break;
+  }
+  while (out.endsWith("-")) out.remove(out.length() - 1);
+  return out;
+}
+
+// CYD goes by the Fluidd name on the network (eve.local), else KlippyMon (netTask)
+void applyNetName(const String &fluidd) {
+  String want = cleanNetName(fluidd);
+  if (want == "") want = hostNameCYD;
+  if (want.equalsIgnoreCase(netName)) return;
+  if (want != hostNameCYD) {
+    IPAddress ip = MDNS.queryHost(want, 1500);
+    if (ip != IPAddress(0, 0, 0, 0) && ip != WiFi.localIP()) {  // printer already uses it
+      Serial.println(want + ".local is taken by " + ip.toString());
+      want = hostNameCYD;
+      if (want.equalsIgnoreCase(netName)) return;
+    }
+  }
+  MDNS.end();
+  MDNS.begin(want.c_str());
+  MDNS.addService("http", "tcp", 80);
+  WiFi.setHostname(want.c_str());  // router sees it on the next connect
+  Preferences p;
+  p.begin("klippymon", false);
+  p.putString("netName", want);
+  p.end();
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  strlcpy(netName, want.c_str(), sizeof(netName));
+  xSemaphoreGive(dataMutex);
+  Serial.println("Network name: " + want + ".local");
 }
 
 // ============================================================
@@ -697,10 +793,13 @@ bool fetchPrinterData(const String &url, PrinterData &d) {
     return false;
   }
 
-  d.nozzleTarget = doc["result"]["status"]["extruder"]["target"] | 0.0;
   d.bedTarget = doc["result"]["status"]["heater_bed"]["target"] | 0.0;
   d.state = doc["result"]["status"]["print_stats"]["state"] | "unknown";
-  d.nozzleTemp = doc["result"]["status"]["extruder"]["temperature"] | 0.0;
+  String tool = doc["result"]["status"]["toolhead"]["extruder"] | "extruder";  // active tool
+  if (!doc["result"]["status"][tool.c_str()].is<JsonObject>()) tool = "extruder";
+  d.nozzleTemp = doc["result"]["status"][tool.c_str()]["temperature"] | 0.0;
+  d.nozzleTarget = doc["result"]["status"][tool.c_str()]["target"] | 0.0;
+  d.tool = (extraExtruders.length() == 0) ? -1 : (tool == "extruder") ? 0 : tool.substring(8).toInt();
   d.bedTemp = doc["result"]["status"]["heater_bed"]["temperature"] | 0.0;
   d.printDuration = doc["result"]["status"]["print_stats"]["print_duration"] | 0.0;
   d.totalDuration = doc["result"]["status"]["print_stats"]["total_duration"] | 0.0;
@@ -742,6 +841,7 @@ void handlePrinterData() {
       drawVersionString();
       showSleep = false;
       showIdle = false;
+      justFinished = false;  // idle image on next power-up
     }
     handlePrinterOffLine();  // Asleep screen
     return;
@@ -779,8 +879,12 @@ void applyPrinterData(const PrinterData &d) {
   toolheadE = d.toolE;
   chamberTemp = d.chamberTemp;
   chamberTarget = d.chamberTarget;
+  if (d.tool != activeTool) {
+    activeTool = d.tool;
+    lastNozzleTemp = 9999;  // redraw gauge with new tool
+  }
 
-  if (thePrintFile == "" && printState != "standby"
+  if (thePrintFile == "" && printState != "standby" && printState != "complete"
       && printState != "canceled" && printState != "cancelled"
       && printState != "error") {
     if (d.file != "") {
@@ -793,52 +897,77 @@ void applyPrinterData(const PrinterData &d) {
 // ============================================================
 //  FETCH PRINTER TEMP LIMITS FROM KLIPPER CONFIG
 // ============================================================
-void fetchPrinterLimits(const String &base) {
+bool fetchPrinterLimits(const String &base) {
   HTTPClient http;
   beginHTTP(http, base + "/printer/objects/query?configfile=config");  // config section only, no settings copy
+  http.useHTTP10(true);  // no chunking, so it can be parsed as it arrives
   int httpCode = http.GET();
-  if (httpCode == 200) {
-    String payload = http.getString();
-    JsonDocument filter;  // keep only the two max_temps
-    filter["result"]["status"]["configfile"]["config"]["extruder"]["max_temp"] = true;
-    filter["result"]["status"]["configfile"]["config"]["heater_bed"]["max_temp"] = true;
-    JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
-    if (!error) {
-      String nozzle = doc["result"]["status"]["configfile"]["config"]["extruder"]["max_temp"] | "350";
-      String bed = doc["result"]["status"]["configfile"]["config"]["heater_bed"]["max_temp"] | "120";
-      maxNozzleTemp = nozzle.toInt();
-      maxBedTemp = bed.toInt();
-    } else {
-      Serial.printf("fetchPrinterLimits JSON error: %s (%u bytes)\n", error.c_str(), payload.length());
-    }
-  } else {
-    Serial.printf("fetchPrinterLimits failed: %d\n", httpCode);
+  if (httpCode != 200) {
+    Serial.printf("Printer limits failed: %d\n", httpCode);
+    http.end();
+    return false;
   }
+  JsonDocument filter;  // keep only the two max_temps
+  filter["result"]["status"]["configfile"]["config"]["extruder"]["max_temp"] = true;
+  filter["result"]["status"]["configfile"]["config"]["heater_bed"]["max_temp"] = true;
+  JsonDocument doc;
+  DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
   http.end();
+  if (error) {
+    Serial.printf("Printer limits JSON error: %s\n", error.c_str());
+    return false;
+  }
+  String nozzle = doc["result"]["status"]["configfile"]["config"]["extruder"]["max_temp"] | "350";
+  String bed = doc["result"]["status"]["configfile"]["config"]["heater_bed"]["max_temp"] | "120";
+  maxNozzleTemp = nozzle.toInt();
+  maxBedTemp = bed.toInt();
+  Serial.println("Max temps: " + nozzle + " / " + bed);
+  return true;
+}
 
-  // ── Chamber detection ─────────────────────────────────────
+// ============================================================
+//  FIND CHAMBER SENSOR AND EXTRA TOOLS
+// ============================================================
+bool fetchPrinterObjects(const String &base) {
+  HTTPClient http;
   beginHTTP(http, base + "/printer/objects/list");
-  httpCode = http.GET();
-  if (httpCode == 200) {
-    String payload = http.getString();
-    JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, payload);
-    if (!error) {
-      hasChamber = false;
-      chamberSensorName = "";
-      JsonArray objects = doc["result"]["objects"].as<JsonArray>();
-      for (JsonVariant obj : objects) {
-        String name = obj.as<String>();
-        if (name == "heater_generic hot" || name == "heater_generic chamber" || name == "heater_generic Chamber" || name == "temperature_sensor chamber" || name == "temperature_sensor Chamber" || name == "temperature_sensor chamber_temp") {
-          chamberSensorName = name;
-          hasChamber = true;
-          break;
-        }
-      }
-    }
+  http.useHTTP10(true);
+  int httpCode = http.GET();
+  if (httpCode != 200) {
+    Serial.printf("Printer objects failed: %d\n", httpCode);
+    http.end();
+    return false;
   }
+  JsonDocument doc;
+  DeserializationError error = deserializeJson(doc, http.getStream());
   http.end();
+  if (error) {
+    Serial.printf("Printer objects JSON error: %s\n", error.c_str());
+    return false;
+  }
+  hasChamber = false;
+  chamberSensorName = "";
+  extraExtruders = "";
+  for (JsonVariant obj : doc["result"]["objects"].as<JsonArray>()) {
+    String name = obj.as<String>();
+    if (!hasChamber && (name == "heater_generic hot" || name == "heater_generic chamber" || name == "heater_generic Chamber" || name == "temperature_sensor chamber" || name == "temperature_sensor Chamber" || name == "temperature_sensor chamber_temp" || name == "temperature_sensor cavity")) {
+      chamberSensorName = name;
+      hasChamber = true;
+    }
+    if (name.length() > 8 && name.startsWith("extruder") && isDigit(name[8])) extraExtruders += "&" + name;  // extruder1, extruder2...
+  }
+  Serial.println("Chamber: " + (hasChamber ? chamberSensorName : String("none")) + ", extra tools:" + extraExtruders);
+  return true;
+}
+
+// one setup request at a time, SETUP_GAP_MS apart, so a busy printer isn't swamped
+void runSetupStep(const String &base, uint8_t &step, uint8_t &tries, TickType_t &at) {
+  bool ok = (step == 1) ? fetchPrinterObjects(base) : fetchPrinterLimits(base);
+  if (ok || ++tries >= SETUP_TRIES) {  // done, or give up and keep the defaults
+    step = (step == 1) ? 2 : 0;
+    tries = 0;
+  }
+  at = xTaskGetTickCount() + pdMS_TO_TICKS(SETUP_GAP_MS);
 }
 
 // ============================================================
@@ -989,7 +1118,7 @@ PrinterState determinePrinterState() {
     return STATE_IDLE;  // was already stopped
   }
 
-  if (printState == "standby") {
+  if (printState == "standby" || printState == "complete") {  // QIDI/K1 go to standby, others stay at complete
     if (lastState == STATE_PRINTING || lastState == STATE_PREP) {
       return STATE_COMPLETE;
     }
@@ -1169,6 +1298,18 @@ String SendHTML(String savedPopup) {
   String page = String(HTML_TEMPLATE);
 
   // Header
+  // Printer name up top, KlippyMon small below; just KlippyMon if no name yet
+  String title = printerName;
+  if (title == "") {
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    title = netName;  // last Fluidd name while the printer is off
+    xSemaphoreGive(dataMutex);
+  }
+  title.replace("&", "&amp;");
+  title.replace("<", "&lt;");
+  bool named = !title.equalsIgnoreCase(hostNameCYD);
+  page.replace("%TITLE_NAME%", title);
+  page.replace("%APP_NAME%", named ? "<div class=\"app\">KlippyMon</div>" : "");
   page.replace("%VERSION%", String(VERSION));
   page.replace("%WIFI_QUALITY%", String(getWifiQuality()));
 
@@ -1220,6 +1361,7 @@ void handlePrinterUpdate() {
   invertColours = server.hasArg("invertColours");
   tzOverride = server.hasArg("tzOverride");
   if (server.hasArg("tzOverrideOffset")) tzOverrideOffset = server.arg("tzOverrideOffset").toInt();
+  if (server.hasArg("thumbColour")) thumbColour = server.arg("thumbColour").toInt();
   ntfyEnabled = server.hasArg("ntfyEnabled");
   if (server.hasArg("ntfyServer")) {
     ntfyServer = server.arg("ntfyServer");
@@ -1329,6 +1471,15 @@ String getPrinterSetup() {
   printerForm.replace("%invertState%", invertColours ? "checked" : "");
   printerForm.replace("%LBL_TZ_OVERRIDE%", String(wcTzOverride));
   printerForm.replace("%TZ_OVERRIDE%", tzOverrideField());
+  printerForm.replace("%LBL_THUMB_COLOUR%", String(wcThumbColour));
+  String sw = "<div class='swatches'>";
+  for (uint8_t i = 0; i < THUMB_COLOURS; i++) {
+    char bg[8];
+    snprintf(bg, sizeof(bg), "#%02x%02x%02x", THUMB_RGB[i][0], THUMB_RGB[i][1], THUMB_RGB[i][2]);
+    sw += "<label class='sw'><input type='radio' name='thumbColour' value='" + String(i) + "'" + (i == thumbColour ? " checked" : "")
+          + "><span style='background:" + (i == 0 ? String("linear-gradient(135deg,#e53935,#fdd835,#43a047,#1e88e5,#8e24aa)") : String(bg)) + "'></span></label>";
+  }
+  printerForm.replace("%THUMB_COLOUR%", sw + "</div>");  // first square = slicer's colours
   return printerForm;
 }
 
@@ -1347,6 +1498,7 @@ void writeSettings() {  // NVS survives sketch and LittleFS uploads
   prefs.putInt("tzOffset", tzOffset);
   prefs.putBool("tzOverride", tzOverride);
   prefs.putInt("tzOvrOffset", tzOverrideOffset);  // NVS keys max 15 chars
+  prefs.putUChar("thumbColour", thumbColour);
   prefs.end();
 }
 
@@ -1367,7 +1519,9 @@ void readSettings() {
     tzOffset = prefs.getInt("tzOffset", tzOffset);
     tzOverride = prefs.getBool("tzOverride", tzOverride);
     tzOverrideOffset = prefs.getInt("tzOvrOffset", tzOverrideOffset);
+    thumbColour = prefs.getUChar("thumbColour", thumbColour);
   }
+  if (prefs.isKey("netName")) strlcpy(netName, prefs.getString("netName").c_str(), sizeof(netName));
   prefs.end();
   if (!saved) {  // first boot: bring over the old LittleFS settings, if any
     readSettingsFile();
@@ -1423,6 +1577,7 @@ String buildQueryURL(const String &base) {
     encodedName.replace(" ", "+");
     url += "&" + encodedName;
   }
+  url += extraExtruders;
   return url;
 }
 
@@ -1518,19 +1673,22 @@ String extractFileName(const String &path, bool withExt) {
 // Filename on its line: centred if it fits, otherwise left justified and cut with "..." so it never wraps.
 // Uses the loaded font and the colour already set.
 void drawFileName() {
+  drawFitted(thePrintFile, filenameY);
+}
+
+void drawFitted(String s, int16_t y) {  // centred, or cut with "..." if too wide
   const int16_t maxW = SCREEN_W - 4;
-  String s = thePrintFile;
   uint8_t datum = tft.getTextDatum();
   if (tft.textWidth(s) <= maxW) {
     tft.setTextDatum(BC_DATUM);
-    tft.drawString(s, SCREEN_W / 2, filenameY);
+    tft.drawString(s, SCREEN_W / 2, y);
   } else {
     while (s.length() && tft.textWidth(s + "...") > maxW) {
       while (s.length() && (s[s.length() - 1] & 0xC0) == 0x80) s.remove(s.length() - 1);  // whole UTF-8 characters only
       if (s.length()) s.remove(s.length() - 1);
     }
     tft.setTextDatum(BL_DATUM);
-    tft.drawString(s + "...", 2, filenameY);
+    tft.drawString(s + "...", 2, y);
   }
   tft.setTextDatum(datum);
 }
@@ -1561,10 +1719,67 @@ void redirectHome() {
 }
 
 // Called by PNGdec for each decoded row
+#define THUMB_BOX 110        // thumbnail area is 110x110
+#define THUMB_MAX_W 512      // widest PNG we'll decode
+uint8_t thumbScale = 1;      // keep every Nth pixel/row
+int thumbOffX = 0, thumbOffY = 0;
+uint16_t thumbLine[THUMB_MAX_W];
+
+uint8_t thumbPass = 0;               // 1 = find shade range, 2 = draw recoloured
+uint8_t thumbLo = 0, thumbHi = 255;  // object's shade range (2nd-90th percentile)
+uint16_t thumbHist[256];             // shade counts from pass 1
+
+uint8_t pixelAlpha(PNGDRAW *pDraw, int x) {  // 255 when the PNG has no alpha
+  if (pDraw->iBpp != 8) return 255;
+  if (pDraw->iPixelType == PNG_PIXEL_TRUECOLOR_ALPHA) return pDraw->pPixels[x * 4 + 3];
+  if (pDraw->iPixelType == PNG_PIXEL_GRAY_ALPHA) return pDraw->pPixels[x * 2 + 1];
+  if (pDraw->iPixelType == PNG_PIXEL_INDEXED && pDraw->iHasAlpha) return pDraw->pPalette[768 + pDraw->pPixels[x]];
+  return 255;
+}
+
+uint8_t pixelShade(uint16_t c) {  // brightness 0-255 of a little-endian RGB565 pixel
+  return (((c >> 11) << 3) * 77 + (((c >> 5) & 63) << 2) * 150 + ((c & 31) << 3) * 29) >> 8;
+}
+
+bool thumbHasBg = false;  // opaque corner = solid background (QIDI)
+uint16_t thumbBg = 0;
+
+bool nearColour(uint16_t a, uint16_t b) {  // RGB565, within ~24 per channel
+  return abs((a >> 11) - (b >> 11)) <= 3 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 6 && abs((a & 31) - (b & 31)) <= 3;
+}
+
 int pngDraw(PNGDRAW *pDraw) {
-  uint16_t lineBuffer[110];
-  png.getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_BIG_ENDIAN, 0xffffffff);
-  tft.pushImage(graphicX, graphicY + pDraw->y, pDraw->iWidth, 1, lineBuffer);
+  if (pDraw->y % thumbScale) return 1;  // skipped row
+  int w = pDraw->iWidth / thumbScale;
+  if (w > THUMB_BOX) w = THUMB_BOX;
+  png.getLineAsRGB565(pDraw, thumbLine, PNG_RGB565_LITTLE_ENDIAN, 0xffffffff);
+  if (pDraw->y == 0) {
+    thumbHasBg = pixelAlpha(pDraw, 0) == 255;
+    thumbBg = thumbLine[0];
+  }
+  const uint8_t *rgb = THUMB_RGB[thumbColour];
+  for (int i = 0; i < w; i++) {
+    uint16_t c = thumbLine[i * thumbScale];
+    uint8_t a = pixelAlpha(pDraw, i * thumbScale);
+    if (thumbHasBg && nearColour(c, thumbBg)) a = 0;  // background goes black
+    uint8_t s = pixelShade(c);
+    if (thumbPass == 1) {
+      if (a >= 128 && thumbHist[s] < 65535) thumbHist[s]++;
+      continue;
+    }
+    if (thumbPass == 2) {
+      uint16_t lvl = (thumbHi > thumbLo) ? 102 + (s < thumbLo ? 0 : s - thumbLo) * 153 / (thumbHi - thumbLo) : 255;  // stretch to 40-100%
+      if (lvl > 255) lvl = 255;
+      lvl = lvl * a / 255;  // soft edges, background stays black
+      c = ((rgb[0] * lvl / 255) >> 3) << 11 | ((rgb[1] * lvl / 255) >> 2) << 5 | ((rgb[2] * lvl / 255) >> 3);
+    } else if (thumbHasBg && a == 0) {
+      c = 0;
+    }
+    thumbLine[i] = (c >> 8) | (c << 8);  // big endian for pushImage
+  }
+  if (thumbPass == 1) return 1;
+  int y = pDraw->y / thumbScale;
+  if (y < THUMB_BOX) tft.pushImage(graphicX + thumbOffX, graphicY + thumbOffY + y, w, 1, thumbLine);
   return 1;  // return 1 to continue decoding
 }
 
@@ -1598,11 +1813,40 @@ void handleThumbnail() {
 
 bool drawThumbnail(uint8_t *buf, int len) {
   int rc = png.openRAM(buf, len, pngDraw);
+  if (rc == PNG_SUCCESS && png.getWidth() > THUMB_MAX_W) {
+    Serial.println("PNG too wide: " + String(png.getWidth()));
+    png.close();
+    return false;
+  }
   if (rc == PNG_SUCCESS) {
+    int w = png.getWidth(), h = png.getHeight();
+    thumbScale = (max(w, h) + THUMB_BOX - 1) / THUMB_BOX;  // shrink big ones to fit
+    if (thumbScale < 1) thumbScale = 1;
+    thumbOffX = (THUMB_BOX - min(w / thumbScale, THUMB_BOX)) / 2;  // centre small ones
+    thumbOffY = (THUMB_BOX - min(h / thumbScale, THUMB_BOX)) / 2;
+    thumbPass = 0;
+    if (thumbColour > 0 && thumbColour < THUMB_COLOURS) {
+      memset(thumbHist, 0, sizeof(thumbHist));
+      thumbPass = 1;
+      png.decode(NULL, 0);  // find the shade range first
+      png.close();
+      uint32_t n = 0, acc = 0;
+      for (int i = 0; i < 256; i++) n += thumbHist[i];
+      thumbLo = 0;
+      thumbHi = 255;
+      for (int i = 0, lo = 0; i < 256; i++) {  // skip the odd dark speck and bright edge
+        acc += thumbHist[i];
+        if (!lo && acc > n / 50) { thumbLo = i; lo = 1; }
+        if (acc > n * 9 / 10) { thumbHi = i; break; }
+      }
+      png.openRAM(buf, len, pngDraw);
+      thumbPass = 2;
+    }
     tft.startWrite();
     rc = png.decode(NULL, 0);
     tft.endWrite();
     png.close();
+    thumbPass = 0;
   } else {
     Serial.println("PNG open failed: " + String(rc));
   }
@@ -1627,49 +1871,33 @@ void serviceThumbnail(const String &ip, const String &port) {
   xSemaphoreGive(dataMutex);
 }
 
-uint8_t *fetchThumbnail(const String &ip, const String &port, const String &rawPath, int &len) {
-  String thumbFile = rawPath;
-  int slashIdx = thumbFile.lastIndexOf('/');
-  if (slashIdx >= 0) thumbFile = thumbFile.substring(slashIdx + 1);
-  int dotIdx = thumbFile.lastIndexOf('.');
-  if (dotIdx > 0) thumbFile = thumbFile.substring(0, dotIdx);
+String encodePath(const String &s) {  // URL-encode, keep slashes
+  String e = s;
+  e.replace("%", "%25");
+  e.replace(" ", "%20");
+  e.replace("(", "%28");
+  e.replace(")", "%29");
+  e.replace("[", "%5B");
+  e.replace("]", "%5D");
+  e.replace("&", "%26");
+  e.replace("+", "%2B");
+  e.replace("#", "%23");
+  return e;
+}
 
-  String encodedFile = thumbFile;
-  encodedFile.replace(" ", "%20");
-  encodedFile.replace("(", "%28");
-  encodedFile.replace(")", "%29");
-  encodedFile.replace("[", "%5B");
-  encodedFile.replace("]", "%5D");
-  encodedFile.replace("&", "%26");
-  encodedFile.replace("+", "%2B");
-
-  // Standard Moonraker path (works for the vast majority of printers)
-  String thumbURL = "http://" + ip + ":" + port + "/server/files/gcodes/.thumbs/" + encodedFile + "-110x110.png";
-
+uint8_t *downloadPNG(const String &url, int &len) {
   HTTPClient http;
-  beginHTTP(http, thumbURL);
+  beginHTTP(http, url);
   int httpCode = http.GET();
-
-  // Fallback: Creality K1/K1 Max serve thumbnails via Nginx on port 80,
-  // under a mistyped "/downloads/humbnail/" path instead of Moonraker's API.
   if (httpCode != 200) {
-    http.end();
-    delay(150);  // let the socket close cleanly before firing the second request
-    thumbURL = "http://" + ip + "/downloads/humbnail/" + encodedFile + ".png";
-    Serial.println("Standard thumbnail path failed, trying Creality fallback: " + thumbURL);
-    beginHTTP(http, thumbURL);
-    httpCode = http.GET();
-  }
-
-  if (httpCode != 200) {
-    Serial.println("Thumb fetch failed: " + String(httpCode));
+    Serial.println("Thumb " + String(httpCode) + ": " + url);
     http.end();
     return nullptr;
   }
 
   len = http.getSize();
-  if (len <= 0) {
-    Serial.println("Thumb: invalid content length, aborting");
+  if (len <= 0 || len > (int)ESP.getMaxAllocHeap() - 16384) {  // unknown size or won't fit in RAM
+    Serial.println("Thumb: bad size " + String(len) + ", free block " + String(ESP.getMaxAllocHeap()));
     http.end();
     return nullptr;
   }
@@ -1696,7 +1924,58 @@ uint8_t *fetchThumbnail(const String &ip, const String &port, const String &rawP
   }
   http.end();
 
-  Serial.println("Bytes read: " + String(bytesRead));
+  Serial.println("Thumb " + String(bytesRead) + " bytes: " + url);
   len = bytesRead;
   return buf;
+}
+
+uint8_t *fetchThumbnail(const String &ip, const String &port, const String &rawPath, int &len) {
+  String base = "http://" + ip + ":" + port;
+  int slashIdx = rawPath.lastIndexOf('/');
+  String dir = (slashIdx >= 0) ? rawPath.substring(0, slashIdx + 1) : "";  // gcode subfolder
+  String thumbFile = (slashIdx >= 0) ? rawPath.substring(slashIdx + 1) : rawPath;
+  int dotIdx = thumbFile.lastIndexOf('.');
+  if (dotIdx > 0) thumbFile = thumbFile.substring(0, dotIdx);
+
+  // Ask Moonraker which thumbnails this file has (sizes vary by slicer)
+  const int MAX_T = 6;
+  String urls[MAX_T + 2];
+  int keys[MAX_T];
+  int count = 0;
+  HTTPClient http;
+  beginHTTP(http, base + "/server/files/metadata?filename=" + encodePath(rawPath));
+  if (http.GET() == 200) {
+    JsonDocument filter;
+    filter["result"]["thumbnails"][0]["width"] = true;
+    filter["result"]["thumbnails"][0]["relative_path"] = true;
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
+      for (JsonObject t : doc["result"]["thumbnails"].as<JsonArray>()) {
+        int w = t["width"] | 0;
+        String rel = t["relative_path"] | "";
+        if (w <= 0 || w > THUMB_MAX_W || !rel.endsWith(".png") || count >= MAX_T) continue;
+        int key = (w >= 96) ? w : 10000 - w;  // smallest that fills the box, else biggest
+        int i = count++;
+        while (i > 0 && keys[i - 1] > key) {  // insertion sort
+          keys[i] = keys[i - 1];
+          urls[i] = urls[i - 1];
+          i--;
+        }
+        keys[i] = key;
+        urls[i] = base + "/server/files/gcodes/" + encodePath(dir + rel);
+      }
+    }
+  }
+  http.end();
+
+  String encodedFile = encodePath(thumbFile);
+  urls[count++] = base + "/server/files/gcodes/.thumbs/" + encodedFile + "-110x110.png";  // old default
+  urls[count++] = "http://" + ip + "/downloads/humbnail/" + encodedFile + ".png";         // Creality K1 (Nginx, port 80)
+
+  for (int i = 0; i < count; i++) {
+    uint8_t *buf = downloadPNG(urls[i], len);
+    if (buf) return buf;
+    delay(150);  // let the socket close before the next try
+  }
+  return nullptr;
 }

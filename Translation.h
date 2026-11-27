@@ -106,6 +106,9 @@ const char wcNtfyPort[]         = "Port (Local Host)";
 const char wcTzOverride[]       = "Time Zone Override";
 const char wcTzReceived[]       = "Received";  // as in "Received: UTC−8"
 
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Thumbnail Colour";
+
 #endif // LANG_EN
 
 // =============================================================================
@@ -165,6 +168,9 @@ const char wcNtfyPort[]         = "Port (Hôte local)";
 // ── Time zone (Web UI) ───────────────────────────────────────────────────
 const char wcTzOverride[]       = "Fuseau horaire manuel";
 const char wcTzReceived[]       = "Reçu";  // as in "Received: UTC−8"
+
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Couleur de la vignette";
 
 #endif // LANG_FR
 
@@ -226,6 +232,9 @@ const char wcNtfyPort[]         = "Port (Lokaler Host)";
 const char wcTzOverride[]       = "Zeitzone manuell";
 const char wcTzReceived[]       = "Empfangen";  // as in "Received: UTC−8"
 
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Vorschaubild-Farbe";
+
 #endif // LANG_DE
 
 // =============================================================================
@@ -285,6 +294,9 @@ const char wcNtfyPort[]         = "Puerto (Host local)";
 // ── Time zone (Web UI) ───────────────────────────────────────────────────
 const char wcTzOverride[]       = "Zona horaria manual";
 const char wcTzReceived[]       = "Recibido";  // as in "Received: UTC−8"
+
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Color de la miniatura";
 
 #endif // LANG_ES
 
@@ -346,6 +358,9 @@ const char wcNtfyPort[]         = "Poort (Lokale host)";
 const char wcTzOverride[]       = "Tijdzone handmatig";
 const char wcTzReceived[]       = "Ontvangen";  // as in "Received: UTC−8"
 
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Kleur miniatuur";
+
 #endif // LANG_NL
 
 // =============================================================================
@@ -405,6 +420,9 @@ const char wcNtfyPort[]         = "Porta (Host local)";
 // ── Time zone (Web UI) ───────────────────────────────────────────────────
 const char wcTzOverride[]       = "Fuso horário manual";
 const char wcTzReceived[]       = "Recebido";  // as in "Received: UTC−8"
+
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Cor da miniatura";
 
 #endif // LANG_PT
 
@@ -466,6 +484,9 @@ const char wcNtfyPort[]         = "Port (Yerel host)";
 const char wcTzOverride[]       = "Saat dilimi elle";
 const char wcTzReceived[]       = "Alınan";  // as in "Received: UTC−8"
 
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Küçük resim rengi";
+
 #endif // LANG_TR
 
 // =============================================================================
@@ -525,6 +546,9 @@ const char wcNtfyPort[]         = "Porta (host locale)";
 // ── Time zone (Web UI) ───────────────────────────────────────────────────
 const char wcTzOverride[]       = "Fuso orario manuale";
 const char wcTzReceived[]       = "Ricevuto";  // as in "Received: UTC−8"
+
+// ── Thumbnail colour (Web UI) ────────────────────────────────────────────
+const char wcThumbColour[]      = "Colore miniatura";
 
 #endif // LANG_IT
 

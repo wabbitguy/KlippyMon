@@ -55,6 +55,13 @@ String thePrintFile = "";  // filename of the currently printing file
 bool show24HR = false;// show 24hr clock
 Preferences prefs;  // settings in NVS
 bool invertColours = false;  // true if black shows as white (some CYD panels need it)
+uint8_t thumbColour = 0;     // 0 = slicer's colour, else from the web page list
+// Thumbnail colours, 0 = original (web page shows them as squares)
+const uint8_t THUMB_RGB[][3] = {
+  {0, 0, 0}, {82, 168, 189}, {0, 220, 235}, {60, 220, 90},
+  {240, 220, 60}, {255, 150, 40}, {255, 110, 200}, {235, 235, 235}
+};
+const uint8_t THUMB_COLOURS = sizeof(THUMB_RGB) / 3;
 
 // ── Screen saver ───────────────────────────────────────────
 #define SCREENSAVER_MINUTES 10 //offline mins before Matrix rain shows up
@@ -82,6 +89,7 @@ uint16_t maxNozzleTemp = 350;
 bool hasChamber = false;
 float chamberTemp = 0.0;
 float chamberTarget = 0.0;
+String extraExtruders = "";  // "&extruder1&extruder2..." on multi-tool printers
 String chamberSensorName = "";// depends what the brand calls their chamber
 
 PNG png;
@@ -115,6 +123,10 @@ const char printer_Info[] PROGMEM = R"rawliteral(
     </label>
   </div>
   <div class="field">
+    <label>%LBL_THUMB_COLOUR%</label>
+    %THUMB_COLOUR%
+  </div>
+  <div class="field">
     <label>%LBL_TZ_OVERRIDE%</label>
     %TZ_OVERRIDE%
   </div>
@@ -126,13 +138,14 @@ const char printer_Info[] PROGMEM = R"rawliteral(
 const char HTML_TEMPLATE[] PROGMEM = R"rawliteral(
 <!DOCTYPE html><html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KlippyMon</title>
+<title>%TITLE_NAME%</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: Helvetica, sans-serif; background: #1a1a1a; color: #ccc; }
 .container { max-width: 800px; margin: 0 auto; padding: 20px; }
 header { text-align: center; padding: 30px 0 20px; }
 header h1 { font-size: 2em; color: #00bcd4; margin-bottom: 6px; }
+header .app { font-size: 1em; color: #00bcd4; margin-bottom: 6px; }
 header h3 { font-size: 1em; color: #666; font-weight: normal; }
 header h4 { font-size: 0.9em; color: #555; font-weight: normal; margin-top: 4px; }
 .card { background: #252525; border-radius: 12px; padding: 24px; margin-bottom: 20px; border: 1px solid #333; }
@@ -144,6 +157,10 @@ header h4 { font-size: 0.9em; color: #555; font-weight: normal; margin-top: 4px;
 .field input[type=text]:focus { outline: none; border-color: #00bcd4; }
 .field select { padding: 8px 12px; background: #333; border: 1px solid #444; border-radius: 6px; font-size: 0.95em; color: #fff; }
 .tzbox { display: flex; align-items: center; gap: 10px; }
+.swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 60%; }
+.sw input { display: none; }
+.sw span { display: block; width: 28px; height: 28px; border-radius: 6px; border: 2px solid #444; cursor: pointer; }
+.sw input:checked + span { border-color: #fff; box-shadow: 0 0 0 2px #fff; }
 .tzrecv { font-size: 0.8em; color: #888; margin-top: 4px; text-align: right; }
 .hint { font-size: 0.8em; color: #888; margin-top: 4px; }
 .toggle { position: relative; width: 46px; height: 26px; }
@@ -177,7 +194,8 @@ input:checked + .slider:before { transform: translateX(20px); }
 <button class='mno' onclick='document.getElementById("wm").classList.remove("open")'>%WIFI_RESET_CANCEL%</button>
 </div></div></div>
 <header>
-<h1>KlippyMon</h1>
+<h1>%TITLE_NAME%</h1>
+%APP_NAME%
 <h3>WabbitWanch Design</h3>
 <h4>Version %VERSION% &nbsp;&bull;&nbsp; WiFi %WIFI_QUALITY%%</h4>
 </header>

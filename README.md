@@ -1,4 +1,4 @@
-# KlippyMon v4.0
+# KlippyMon v4.3
 ### A Klipper 3D Printer Monitor for the ESP32 CYD (Cheap Yellow Display)
 
 **Wabbit Wanch Design © 2026**
@@ -29,6 +29,9 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - TimeZone override for services that haven't updated your TZ yet
 - Screen saver that comes on when the printer is offline
 - CYD invertColor option in WebUI to fix black/white CYD displays
+- Handles multi-tool head printers (T0 - Tx)
+- Used Fluidd printer name (see Naming Your KlippyMon)
+- Print Thumbnail colour control
 
 ---
 
@@ -59,6 +62,16 @@ Install the following libraries via Arduino Library Manager:
 <img width="240" height="315" alt="Progress" src="https://github.com/user-attachments/assets/e25fa739-13da-4165-ade8-73d7765d6bc9" />
 
 ---
+
+## Naming Your KlippyMon
+
+1. By default, you reach KlippyMon at `http://KlippyMon.local` (or its IP address).
+2. In Fluidd, go to Settings → General → Printer Name and give your printer any name you like. This helps if you have more than one Klipper printer.
+3. Reboot KlippyMon so it picks up the new name.
+4. From now on, you reach KlippyMon by your printer's name, e.g. `http://MyPrinter.local`, where MyPrinter is the name you entered in Fluidd and the one shown on the KlippyMon display. Spaces become dashes, so "My Printer" is `http://My-Printer.local`.
+5. If two printers have the same Fluidd name and each has a KlippyMon, the first KlippyMon takes the name and the second stays KlippyMon. The same happens if the Fluidd name matches the printer's own network name.
+
+Note: only the Fluidd printer name is used. A name set in Mainsail isn't read.
 
 
 ## Quick Start Easy Flash
@@ -177,6 +190,7 @@ KlippyMon works with any Klipper printer running Moonraker. Thus should work wit
 - **Creality K1 / K1C / K1 Max** — port 7125
 - **Elegoo Neptune 4 series** — port 7125
 - **Any Voron or other Klipper build** — port 7125
+- **Snapmaker U1** - port 7125
 
 ---
 
