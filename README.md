@@ -137,6 +137,7 @@ KlippyMon has a built-in web interface accessible from any browser on your local
 | Printer Port | Moonraker port — usually 7125, QIDI uses 10088 |
 | 24 Hour Clock | Toggle between 12 and 24 hour time display |
 | InvertColor | Fixes white/black inversion |
+| Thumbnail | Rainbow slicer default colours - others ignore slicer colours |
 | TZ Override | Allows TZ to be set via UTC until TZ servers are updated |
 
 If you want to use nfty for notifications, read the section in this document about the options for setup.
