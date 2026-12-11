@@ -62,12 +62,22 @@ const char strIdle[]        = "Idle";
 const char strPrep[]        = "PREP";
 
 
-const char strPrintFailed[] = "Print Failed";  // cancelled or error
+const char strPrintFailed[] = "Print Failed";  // Klipper error
+const char strPrintCancelled[] = "Print Cancelled";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Total";
 const char strHrs[]         = "hrs";
 const char strMins[]        = "mins";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Stats";
+const char strJobs[]        = "Jobs";
+const char strCompleted[]   = "Completed";
+const char strCancelled[]   = "Cancelled";
+const char strPrintTime[]   = "Print Time";
+const char strFilament[]    = "Filament";
+const char strLongest[]     = "Longest";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Access Point Active";
@@ -108,6 +118,8 @@ const char wcTzReceived[]       = "Received";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Thumbnail Colour";
+const char wcThumbLayers[]      = "Fill Thumbnail by Layer";
+const char wcThumbLayersHint[]  = "Unprinted layers are dimmed";
 
 #endif // LANG_EN
 
@@ -125,12 +137,22 @@ const char strBed[]         = "Lit";
 const char strIdle[]        = "Repos";
 const char strPrep[]        = "PREP";
 
-const char strPrintFailed[] = "Échec d'impression";  // cancelled or error
+const char strPrintFailed[] = "Échec d'impression";  // Klipper error
+const char strPrintCancelled[] = "Impression annulée";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Total";
 const char strHrs[]         = "hrs";
 const char strMins[]        = "mins";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Statistiques";
+const char strJobs[]        = "Travaux";
+const char strCompleted[]   = "Terminés";
+const char strCancelled[]   = "Annulés";
+const char strPrintTime[]   = "Temps d'impr.";
+const char strFilament[]    = "Filament";
+const char strLongest[]     = "Plus long";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Point d'accès actif";
@@ -171,6 +193,8 @@ const char wcTzReceived[]       = "Reçu";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Couleur de la vignette";
+const char wcThumbLayers[]      = "Remplir la vignette par couche";
+const char wcThumbLayersHint[]  = "Les couches non imprimées sont estompées";
 
 #endif // LANG_FR
 
@@ -188,12 +212,22 @@ const char strBed[]         = "Bett";
 const char strIdle[]        = "Frei";
 const char strPrep[]        = "VOR";        // Vorbereitung
 
-const char strPrintFailed[] = "Druck fehlgeschlagen";  // cancelled or error
+const char strPrintFailed[] = "Druck fehlgeschlagen";  // Klipper error
+const char strPrintCancelled[] = "Druck abgebrochen";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Gesamt";
 const char strHrs[]         = "Std";        // Stunden
 const char strMins[]        = "Min";        // Minuten
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Statistik";
+const char strJobs[]        = "Aufträge";
+const char strCompleted[]   = "Fertig";
+const char strCancelled[]   = "Abgebrochen";
+const char strPrintTime[]   = "Druckzeit";
+const char strFilament[]    = "Filament";
+const char strLongest[]     = "Längster";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Zugangspunkt aktiv";
@@ -234,6 +268,8 @@ const char wcTzReceived[]       = "Empfangen";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Vorschaubild-Farbe";
+const char wcThumbLayers[]      = "Vorschaubild schichtweise füllen";
+const char wcThumbLayersHint[]  = "Ungedruckte Schichten sind abgedunkelt";
 
 #endif // LANG_DE
 
@@ -251,12 +287,22 @@ const char strBed[]         = "Cama";
 const char strIdle[]        = "Libre";
 const char strPrep[]        = "PREP";
 
-const char strPrintFailed[] = "Impresión fallida";  // cancelled or error
+const char strPrintFailed[] = "Impresión fallida";  // Klipper error
+const char strPrintCancelled[] = "Impresión cancelada";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Total";
 const char strHrs[]         = "hrs";
 const char strMins[]        = "mins";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Estadísticas";
+const char strJobs[]        = "Trabajos";
+const char strCompleted[]   = "Completados";
+const char strCancelled[]   = "Cancelados";
+const char strPrintTime[]   = "Tiempo";
+const char strFilament[]    = "Filamento";
+const char strLongest[]     = "Más largo";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Punto de acceso activo";
@@ -297,6 +343,8 @@ const char wcTzReceived[]       = "Recibido";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Color de la miniatura";
+const char wcThumbLayers[]      = "Rellenar miniatura por capa";
+const char wcThumbLayersHint[]  = "Las capas sin imprimir se ven atenuadas";
 
 #endif // LANG_ES
 
@@ -314,12 +362,22 @@ const char strBed[]         = "Bed";
 const char strIdle[]        = "Vrij";
 const char strPrep[]        = "PREP";
 
-const char strPrintFailed[] = "Afdruk mislukt";  // cancelled or error
+const char strPrintFailed[] = "Afdruk mislukt";  // Klipper error
+const char strPrintCancelled[] = "Afdruk geannuleerd";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Totaal";
 const char strHrs[]         = "uur";
 const char strMins[]        = "min";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Statistieken";
+const char strJobs[]        = "Opdrachten";
+const char strCompleted[]   = "Voltooid";
+const char strCancelled[]   = "Geannuleerd";
+const char strPrintTime[]   = "Printtijd";
+const char strFilament[]    = "Filament";
+const char strLongest[]     = "Langste";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Toegangspunt actief";
@@ -360,6 +418,8 @@ const char wcTzReceived[]       = "Ontvangen";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Kleur miniatuur";
+const char wcThumbLayers[]      = "Miniatuur per laag vullen";
+const char wcThumbLayersHint[]  = "Niet geprinte lagen zijn gedimd";
 
 #endif // LANG_NL
 
@@ -377,12 +437,22 @@ const char strBed[]         = "Cama";
 const char strIdle[]        = "Livre";
 const char strPrep[]        = "PREP";
 
-const char strPrintFailed[] = "Impressão falhou";  // cancelled or error
+const char strPrintFailed[] = "Impressão falhou";  // Klipper error
+const char strPrintCancelled[] = "Impressão cancelada";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Total";
 const char strHrs[]         = "hrs";
 const char strMins[]        = "mins";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Estatísticas";
+const char strJobs[]        = "Trabalhos";
+const char strCompleted[]   = "Concluídos";
+const char strCancelled[]   = "Cancelados";
+const char strPrintTime[]   = "Tempo";
+const char strFilament[]    = "Filamento";
+const char strLongest[]     = "Mais longo";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Ponto de acesso ativo";
@@ -423,6 +493,8 @@ const char wcTzReceived[]       = "Recebido";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Cor da miniatura";
+const char wcThumbLayers[]      = "Preencher miniatura por camada";
+const char wcThumbLayersHint[]  = "Camadas não impressas ficam escurecidas";
 
 #endif // LANG_PT
 
@@ -440,12 +512,22 @@ const char strBed[]         = "Tabla";
 const char strIdle[]        = "Bosta";
 const char strPrep[]        = "HAZR";       // Hazırlık
 
-const char strPrintFailed[] = "Baski Basarisiz";  // cancelled or error
+const char strPrintFailed[] = "Baski Basarisiz";  // Klipper error
+const char strPrintCancelled[] = "Baski Iptal";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Toplam";
 const char strHrs[]         = "saat";
 const char strMins[]        = "dak";        // dakika
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "İstatistik";
+const char strJobs[]        = "İşler";
+const char strCompleted[]   = "Tamamlanan";
+const char strCancelled[]   = "İptal";
+const char strPrintTime[]   = "Baskı Süresi";
+const char strFilament[]    = "Filament";
+const char strLongest[]     = "En Uzun";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Erişim noktası aktif";
@@ -486,6 +568,8 @@ const char wcTzReceived[]       = "Alınan";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Küçük resim rengi";
+const char wcThumbLayers[]      = "Küçük resmi katmana göre doldur";
+const char wcThumbLayersHint[]  = "Basılmamış katmanlar soluk görünür";
 
 #endif // LANG_TR
 
@@ -503,12 +587,22 @@ const char strBed[]         = "Piatto";
 const char strIdle[]        = "Fermo";
 const char strPrep[]        = "PREP";       // Preparazione
 
-const char strPrintFailed[] = "Stampa fallita";  // cancelled or error
+const char strPrintFailed[] = "Stampa fallita";  // Klipper error
+const char strPrintCancelled[] = "Stampa annullata";
 
 // ── Success screen ────────────────────────────────────────────────────────
 const char strTotal[]       = "Totale";
 const char strHrs[]         = "ore";
 const char strMins[]        = "min";
+
+// ── Stats screen (tap) ────────────────────────────────────────────────────
+const char strStats[]       = "Statistiche";
+const char strJobs[]        = "Lavori";
+const char strCompleted[]   = "Completati";
+const char strCancelled[]   = "Annullati";
+const char strPrintTime[]   = "Tempo";
+const char strFilament[]    = "Filamento";
+const char strLongest[]     = "Più lungo";
 
 // ── WiFi screens ──────────────────────────────────────────────────────────
 const char strAPActive[]   = "Access point attivo";
@@ -549,6 +643,8 @@ const char wcTzReceived[]       = "Ricevuto";  // as in "Received: UTC−8"
 
 // ── Thumbnail colour (Web UI) ────────────────────────────────────────────
 const char wcThumbColour[]      = "Colore miniatura";
+const char wcThumbLayers[]      = "Riempi miniatura per strato";
+const char wcThumbLayersHint[]  = "Gli strati non stampati sono attenuati";
 
 #endif // LANG_IT
 

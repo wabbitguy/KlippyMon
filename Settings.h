@@ -56,12 +56,14 @@ bool show24HR = false;// show 24hr clock
 Preferences prefs;  // settings in NVS
 bool invertColours = false;  // true if black shows as white (some CYD panels need it)
 uint8_t thumbColour = 0;     // 0 = slicer's colour, else from the web page list
+bool thumbLayers = false;    // fill the thumbnail as layers finish
 // Thumbnail colours, 0 = original (web page shows them as squares)
 const uint8_t THUMB_RGB[][3] = {
   {0, 0, 0}, {82, 168, 189}, {0, 220, 235}, {60, 220, 90},
   {240, 220, 60}, {255, 150, 40}, {255, 110, 200}, {235, 235, 235}
 };
 const uint8_t THUMB_COLOURS = sizeof(THUMB_RGB) / 3;
+const uint8_t THUMB_PANEL[3] = {70, 80, 95};  // grey card behind thumbnails, so black parts show
 
 // ── Screen saver ───────────────────────────────────────────
 #define SCREENSAVER_MINUTES 10 //offline mins before Matrix rain shows up
@@ -76,6 +78,7 @@ const uint8_t THUMB_COLOURS = sizeof(THUMB_RGB) / 3;
 #define PRINTING_IMAGE "/Printing.bmp"  // 24-bit BMP, 110 x 110
 #define SUCCESS_IMAGE "/Success.bmp"    // 24-bit BMP, 110 x 110
 #define FAILURE_IMAGE "/Failure.bmp"    // 24-bit BMP, 96 x 96
+#define CANCEL_IMAGE "/Cancelled.bmp"  // 24-bit BMP, 96 x 96
 
 // ---------------- FONTS (in LittleFS /data folder) ----------------
 #define AA_FONT_SMALL "NotoSansBold15"  // 15 point sans serif bold
@@ -95,6 +98,8 @@ String chamberSensorName = "";// depends what the brand calls their chamber
 PNG png;
 uint8_t *thumbBuffer = nullptr;
 int thumbBufferSize = 0;
+uint8_t *thumbKeep = nullptr;  // PNG kept for layer redraws
+int thumbKeepLen = 0;
 
 // ---------------- WEB PAGE TEMPLATE ----------------
 // Placeholders: %IP%  %PORT%  %MBT%  %MNT%  %boxState%
@@ -125,6 +130,13 @@ const char printer_Info[] PROGMEM = R"rawliteral(
   <div class="field">
     <label>%LBL_THUMB_COLOUR%</label>
     %THUMB_COLOUR%
+  </div>
+  <div class="field">
+    <div><label>%LBL_THUMB_LAYERS%</label><div class="hint">%LBL_THUMB_LAYERS_HINT%</div></div>
+    <label class="toggle">
+      <input type="checkbox" name="thumbLayers" %thumbLayersState%>
+      <span class="slider"></span>
+    </label>
   </div>
   <div class="field">
     <label>%LBL_TZ_OVERRIDE%</label>
