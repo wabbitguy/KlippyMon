@@ -6,10 +6,11 @@
 #include "Translation.h"  // language translations
 #include "Ntfy.h"         // for push nofitications if you want them
 #include "NTP_Time.h"     // time server change
+#include <XPT2046_Touchscreen.h>  // tap for stats
 
 //#define FORMAT_LittleFS  // Wipe LittleFS and all files! Disable after use.
 
-#define VERSION "v4.3"
+#define VERSION "v4.8"
 #define hostNameCYD "KlippyMon"
 #define CONFIG "/config.txt"  // pre-4.2 settings, read once then moved to NVS
 
@@ -47,6 +48,41 @@
 
 TFT_eSPI tft = TFT_eSPI();
 
+// ---------------- TOUCH (own SPI bus, TFT is on HSPI) ----------------
+#define XPT2046_IRQ 36   // T_IRQ
+#define XPT2046_MOSI 32  // T_DIN
+#define XPT2046_MISO 39  // T_OUT
+#define XPT2046_CLK 25   // T_CLK
+#define XPT2046_CS 33    // T_CS
+SPIClass touchscreenSPI = SPIClass(VSPI);
+XPT2046_Touchscreen touchscreen(XPT2046_CS, XPT2046_IRQ);
+
+// ---------------- STATS SCREEN ----------------
+#define STATS_MS 20000    // back to the printer screen after this
+#define statsNameY 76
+#define statsIpY 98
+#define statsHeadY 128
+#define statsRowY 154     // first stat line
+#define statsRowH 22
+#define statsLeftX 12
+#define STATS_ROWS 6
+
+struct PrintStats {
+  bool ok;
+  bool countsOk;
+  uint32_t jobs, done, cancelled;
+  float printTime, filament, longest;  // seconds, mm, seconds
+};
+PrintStats stats;
+volatile bool statsDone = false;  // netTask has fetched them
+bool statsOn = false;
+uint32_t statsAt = 0;
+int16_t statsValueX = 0;
+bool redrawETA = false;
+String finishedFile = "";  // for redrawing the finished screen
+bool finishedOK = true;
+bool finishedCancelled = false;  // stopped by the user, not an error
+
 // ---------------- PRINTER STATE ----------------
 bool foundPrinter = false;
 String printerName = "";
@@ -66,6 +102,7 @@ uint8_t thePollTime = 10;  // seconds between printer polls
 float savedTotalDuration = 0.0;  // save the total duration so it doesn't get nop'd out
 
 float toolheadX = 0, toolheadY = 0, toolheadZ = 0, toolheadE = 0;  // for checking against no printer movement
+int16_t curLayer = 0, totalLayers = 0;  // layer being printed, of total
 
 // ---------------- PRINTER STATE MACHINE ----------------
 typedef enum {
@@ -98,6 +135,7 @@ struct PrinterData {
   float toolX, toolY, toolZ, toolE;
   float chamberTemp, chamberTarget;
   int8_t tool;   // active tool, -1 = single tool
+  int16_t layer, layers;  // slicer's layer info, 0 = none
   uint32_t seq;  // bumped after every poll
 };
 
@@ -111,6 +149,7 @@ volatile bool thumbDone = false;
 
 #define NET_POLL_NOW 0x01
 #define NET_THUMB 0x02
+#define NET_STATS 0x04
 #define NET_STACK 12288
 #define SETUP_GAP_MS 3000  // between setup requests
 #define SETUP_TRIES 3
@@ -164,6 +203,7 @@ void handlePrinterData();
 void applyPrinterData(const PrinterData &d);
 void requestThumbnail(const String &rawPath);
 void handleThumbnail();
+void handleThumbLayers(bool full);
 bool drawThumbnail(uint8_t *buf, int len);
 void handleScreenSaver();
 void resetDrop(MatrixDrop &m);
@@ -173,7 +213,7 @@ void handlePrintFailed();
 void handleETA();
 void estimateTimeRemaining(float elapsedSeconds, float percentComplete, char *result);
 bool fetchPrinterData(const String &url, PrinterData &d);
-bool lastJobCancelled(const String &base);  // Moonraker history says the last job didn't finish
+String lastJobStatus(const String &base);  // Moonraker history: how the last job ended
 PrinterState determinePrinterState();
 void updatePrinterDisplay(PrinterState state);
 void handlePrinterStatus();
@@ -199,6 +239,15 @@ bool fetchPrinterObjects(const String &base);         // chamber sensor, extra t
 void runSetupStep(const String &base, uint8_t &step, uint8_t &tries, TickType_t &at);
 String ntfyServerDisplay();                           // cleans up the URL for local host server
 void beginHTTP(HTTPClient &http, const String &url);  // timeouts for http
+void handleTouch();
+void openStats();
+void closeStats();
+void drawStatsValues();
+void restoreScreen();
+String fmtDuration(float secs);
+void serviceStats(const String &base, bool online);
+bool fetchStats(const String &base, PrintStats &s);
+bool fetchJobCounts(const String &base, PrintStats &s);
 
 // ============================================================
 //  VERSION STRING
@@ -222,6 +271,10 @@ void setup() {
   tft.init();
   tft.invertDisplay(false);  // off until the settings are loaded (invertColours); don't rely on whichever User_Setup.h is in the library
   tft.setRotation(0);
+
+  touchscreenSPI.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
+  touchscreen.begin(touchscreenSPI);
+  touchscreen.setRotation(0);
 
 #ifdef FORMAT_LittleFS
   tft.setTextDatum(MC_DATUM);
@@ -298,12 +351,20 @@ void loop() {
   uint8_t currentHour = hour(toLocal(utc));
   if (currentHour != lastSyncHour) {
     syncTime();
-    if (currentHour == 2) {
-      if (checkTimezoneOffsets()) writeSettings();
-    }
     lastSyncHour = currentHour;
   }
 
+  // ── time zone check, a random second 2:00-2:30 local (catches a clock change) ──
+  static uint16_t tzCheckSecs = random(1800);  // seconds after 2:00
+  static uint8_t tzCheckDay = 0;
+  time_t localNow = toLocal(utc);
+  if (hour(localNow) == 2 && minute(localNow) * 60 + second(localNow) >= tzCheckSecs && day(localNow) != tzCheckDay) {
+    tzCheckDay = day(localNow);  // once a night, even if a fall back repeats 2 AM
+    tzCheckSecs = random(1800);
+    if (checkTimezoneOffsets()) writeSettings();
+  }
+
+  handleTouch();  // tap for stats
   handlePrinterData();  // pick up the latest poll
   handleThumbnail();  // draw a downloaded thumbnail
   handleScreenSaver();  // Matrix rain when offline
@@ -425,15 +486,19 @@ void handleGaugeHeadings() {
 // ============================================================
 //  GAUGE DRAW
 // ============================================================
+uint16_t arcEnd(int16_t value, uint16_t maxValue) {  // 40-320, never into the bottom gap
+  if (maxValue == 0 || value <= 0) return 40;
+  if (value >= maxValue) return 320;
+  return 40 + (uint32_t)value * 280 / maxValue;
+}
+
 void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
-  float temp;
   uint16_t theMove;
   tft.setTextDatum(MC_DATUM);
 
   switch (whichGauge) {
     case nozzleGauge:
-      temp = (float(gaugeValue) / maxNozzleTemp);
-      theMove = (temp * 280) + 40;
+      theMove = arcEnd(gaugeValue, maxNozzleTemp);
       tft.drawSmoothArc(40, gaugeY, 32, 22, 40, 320, TFT_DARKGREY, TFT_BLACK, false);
       tft.drawSmoothArc(40, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);
       tft.fillCircle(40, gaugeY, 20, TFT_BLACK);
@@ -441,13 +506,12 @@ void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
       tft.drawString(String(gaugeValue), 40, dataY, 2);
       if (activeTool >= 0) {  // multi-tool printers only
         tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.drawString("T" + String(activeTool), 40, toolLabelY, 2);
+        tft.drawString("T" + String(activeTool + 1), 40, toolLabelY, 2);
       }
       break;
 
     case progressGauge:
-      temp = (float(gaugeValue) / 100);
-      theMove = (temp * 280) + 40;
+      theMove = arcEnd(gaugeValue, 100);
       tft.drawSmoothArc(120, gaugeY, 32, 22, 40, 320, TFT_DARKGREY, TFT_BLACK, false);
       if (theMove > 40) {
         tft.drawSmoothArc(120, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);
@@ -458,8 +522,7 @@ void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
       break;
 
     case bedGauge:
-      temp = (float(gaugeValue) / maxBedTemp);
-      theMove = (temp * 280) + 40;
+      theMove = arcEnd(gaugeValue, maxBedTemp);
       tft.drawSmoothArc(200, gaugeY, 32, 22, 40, 320, TFT_DARKGREY, TFT_BLACK, false);
       tft.drawSmoothArc(200, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);
       tft.fillCircle(200, gaugeY, 20, TFT_BLACK);
@@ -514,6 +577,7 @@ void handlePrinterOffLine() {
 void handleScreenSaver() {
 #if SCREENSAVER_MINUTES > 0
   static uint32_t lastFrame = 0;
+  if (statsOn) return;
 
   if (!saverOn) {
     if (printerName == "" && showSleep
@@ -619,8 +683,11 @@ void netTask(void *param) {
       d.ok = fetchPrinterData(buildQueryURL(base), d);  // status query
       if (d.ok) {
         failCount = 0;  // reset on success
-        if (d.state == "standby" && (prevState == "printing" || prevState == "paused")
-            && lastJobCancelled(base)) d.state = "cancelled";  // missed the cancelled state
+        if (d.state == "standby" && (prevState == "printing" || prevState == "paused")) {  // missed how it ended
+          String st = lastJobStatus(base);
+          if (st == "cancelled") d.state = "cancelled";
+          else if (st == "error" || st == "klippy_shutdown" || st == "interrupted") d.state = "error";
+        }
       } else {
         failCount++;
         Serial.println("fetchPrinterData failed - count: " + String(failCount));
@@ -661,6 +728,7 @@ void netTask(void *param) {
         if (setupStep && d.name != "") thumbPending = true;
         else serviceThumbnail(ip, port);  // download the requested thumbnail
       }
+      if (bits & NET_STATS) serviceStats(base, d.name != "");
       if (bits & NET_POLL_NOW) break;
     }
   }
@@ -669,22 +737,22 @@ void netTask(void *param) {
 // ============================================================
 //  LAST JOB STATUS FROM MOONRAKER HISTORY
 // ============================================================
-bool lastJobCancelled(const String &base) {
+String lastJobStatus(const String &base) {
   HTTPClient http;
   beginHTTP(http, base + "/server/history/list?limit=1&order=desc");
   if (http.GET() != 200) {  // no history component: treat as completed
     http.end();
-    return false;
+    return "";
   }
   JsonDocument filter;
   filter["result"]["jobs"][0]["status"] = true;
   JsonDocument doc;
   DeserializationError error = deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter));
   http.end();
-  if (error) return false;
+  if (error) return "";
   String status = doc["result"]["jobs"][0]["status"] | "";
   Serial.println("Last job: " + status);
-  return status == "cancelled" || status == "error" || status == "klippy_shutdown" || status == "interrupted";
+  return status;
 }
 
 // ============================================================
@@ -805,6 +873,8 @@ bool fetchPrinterData(const String &url, PrinterData &d) {
   d.totalDuration = doc["result"]["status"]["print_stats"]["total_duration"] | 0.0;
   d.progress = doc["result"]["status"]["display_status"]["progress"] | 0.0;
   d.file = doc["result"]["status"]["print_stats"]["filename"] | "";
+  d.layer = doc["result"]["status"]["print_stats"]["info"]["current_layer"] | 0;
+  d.layers = doc["result"]["status"]["print_stats"]["info"]["total_layer"] | 0;
 
   JsonArray toolheadPos = doc["result"]["status"]["toolhead"]["position"];
   if (!toolheadPos.isNull() && toolheadPos.size() >= 4) {
@@ -826,7 +896,7 @@ bool fetchPrinterData(const String &url, PrinterData &d) {
 //  NEW PRINTER DATA FROM netTask
 // ============================================================
 void handlePrinterData() {
-  if (sharedData.seq == lastSeq) return;
+  if (statsOn || sharedData.seq == lastSeq) return;  // stats showing: catch up after
 
   PrinterData d;
   xSemaphoreTake(dataMutex, portMAX_DELAY);
@@ -873,6 +943,8 @@ void applyPrinterData(const PrinterData &d) {
   totalDuration = d.totalDuration;
   if (totalDuration > 0) savedTotalDuration = totalDuration;
   progress = d.progress;
+  curLayer = d.layer;
+  totalLayers = d.layers;
   toolheadX = d.toolX;
   toolheadY = d.toolY;
   toolheadZ = d.toolZ;
@@ -979,6 +1051,8 @@ void handleTimeUsed() {
   int hrs = totalSecs / 3600;
   int mins = (totalSecs % 3600) / 60;
 
+  if (thePrintFile != "") finishedFile = thePrintFile;  // kept for a redraw after stats
+  finishedOK = true;
   tft.fillRect(0, statusZoneY, 239, statusZoneH, TFT_BLACK);
   drawBmp(LittleFS, SUCCESS_IMAGE, graphicX, graphicY);
 
@@ -992,7 +1066,7 @@ void handleTimeUsed() {
   }
   tft.drawString(buffer, 120, endTimeY);
   tft.setTextColor(TFT_GREEN, TFT_BLACK);
-  drawFileName();  // centred, or cut to fit
+  drawFitted(finishedFile, filenameY);  // centred, or cut to fit
   tft.unloadFont();
 
   justFinished = true;
@@ -1000,18 +1074,20 @@ void handleTimeUsed() {
 }
 
 // ============================================================
-//  PRINT FAILED (cancelled or errored out)
+//  PRINT CANCELLED OR FAILED
 // ============================================================
 void handlePrintFailed() {
+  if (thePrintFile != "") finishedFile = thePrintFile;  // kept for a redraw after stats
+  finishedOK = false;
   tft.fillRect(0, statusZoneY, 239, statusZoneH, TFT_BLACK);
-  drawBmp(LittleFS, FAILURE_IMAGE, graphicX + 7, graphicY + 7);  // 96 px, centred like Idle
+  drawBmp(LittleFS, finishedCancelled ? CANCEL_IMAGE : FAILURE_IMAGE, graphicX + 7, graphicY + 7);  // 96 px, centred like Idle
 
   tft.loadFont(AA_FONT_SMALL, LittleFS);
   tft.setTextDatum(BC_DATUM);
-  tft.setTextColor(TFT_RED, TFT_BLACK);
-  tft.drawString(strPrintFailed, 120, endTimeY);
+  tft.setTextColor(finishedCancelled ? TFT_ORANGE : TFT_RED, TFT_BLACK);
+  tft.drawString(finishedCancelled ? strPrintCancelled : strPrintFailed, 120, endTimeY);
   tft.setTextColor(TFT_GREEN, TFT_BLACK);
-  drawFileName();  // centred, or cut to fit
+  drawFitted(finishedFile, filenameY);  // centred, or cut to fit
   tft.unloadFont();
 
   justFinished = true;
@@ -1042,13 +1118,27 @@ void estimateTimeRemaining(float elapsedSeconds, float percentComplete, char *re
 void handleETA() {
   if (currentState != STATE_PRINTING) {
     activeETA = false;
+    redrawETA = false;
     return;
   }
+  static uint16_t lastETAPct = 9999;
   char timeLeft[24];
-  uint16_t pct = uint16_t(progress * 100);
-  if (pct > lastProgress) {
-    lastProgress = pct;
+  uint16_t pct = progressPercent;  // same value the gauge shows
+  if (pct != lastETAPct || redrawETA) {  // redrawETA: back from stats
+    redrawETA = false;
+    lastETAPct = pct;
     estimateTimeRemaining(printDuration, pct, timeLeft);
+
+    if (pct == 0 || pct > 100) {  // no ETA yet, so no finish time
+      tft.loadFont(AA_FONT_SMALL, LittleFS);
+      tft.setTextDatum(BC_DATUM);
+      tft.fillRect(0, endTimeY - 16, 239, 18, TFT_BLACK);
+      tft.setTextColor(TFT_WHITE, TFT_BLACK);
+      tft.drawString("ETA: --:--  -  FPT: --:--", 120, endTimeY);
+      tft.unloadFont();
+      activeETA = true;
+      return;
+    }
 
     // Build the end time string
     time_t utc = now();
@@ -1193,6 +1283,8 @@ void updatePrinterDisplay(PrinterState state) {
         // Serial.println("thePrintFile on reconnect: " + thePrintFile);
         ntfyResetForNewPrint();
         tft.fillRect(0, statusZoneY, 239, statusZoneH, TFT_BLACK);
+        free(thumbKeep);  // last print's thumbnail
+        thumbKeep = nullptr;
         requestThumbnail(thePrintFileRaw);  // netTask fetches it
         tft.loadFont(AA_FONT_SMALL, LittleFS);
         tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -1202,6 +1294,7 @@ void updatePrinterDisplay(PrinterState state) {
         tft.unloadFont();
         handleGauge(progressGauge, 0);  // ← start at 0% immediately
         lastProgress = 0;               // ← force redraw on first real progress
+        redrawETA = true;               // new print, new ETA
       }
 
       progressPercent = uint16_t(progress * 100.0);
@@ -1209,6 +1302,7 @@ void updatePrinterDisplay(PrinterState state) {
         lastProgress = progressPercent;
         handleGauge(progressGauge, lastProgress);
       }
+      handleThumbLayers(false);  // fill finished layers
      ntfyCheckStall(progress, toolheadX, toolheadY, toolheadZ, toolheadE);  // was progressPercent
 
       // ── Chamber temp ──────────────────────────────────────
@@ -1244,6 +1338,7 @@ void updatePrinterDisplay(PrinterState state) {
 
       if (thePrintFile != "") {
         tft.fillRect(0, filenameY - 14, 239, 16, TFT_BLACK);
+        finishedCancelled = (printState != "error");  // canceled or cancelled
         handlePrintFailed();
       }
       thePrintFile = "";
@@ -1260,6 +1355,184 @@ void handlePrinterStatus() {
   currentState = determinePrinterState();
   updatePrinterDisplay(currentState);
   handleETA();
+}
+
+// ============================================================
+//  STATS SCREEN (tap to show, tap or 20 seconds to go back)
+// ============================================================
+void handleTouch() {
+  if (statsOn && millis() - statsAt >= STATS_MS) {
+    closeStats();
+    return;
+  }
+  if (statsOn && statsDone) drawStatsValues();
+  if (!(touchscreen.tirqTouched() && touchscreen.touched())) return;
+  uint32_t lastTouched = millis();
+  while (millis() - lastTouched < 60) {  // wait for release
+    if (touchscreen.touched()) lastTouched = millis();
+    delay(10);
+  }
+  if (statsOn) closeStats();
+  else openStats();
+}
+
+void openStats() {
+  const char *labels[STATS_ROWS] = { strJobs, strCompleted, strCancelled, strPrintTime, strFilament, strLongest };
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  statsDone = false;
+  String name = String(netName) + ".local";
+  xSemaphoreGive(dataMutex);
+  statsOn = true;
+  statsAt = millis();
+
+  tft.fillRect(0, belowClockY, 239, SCREEN_H - belowClockY, TFT_BLACK);
+  tft.loadFont(AA_FONT_SMALL, LittleFS);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  drawFitted(name, statsNameY);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  drawFitted("IP: " + WiFi.localIP().toString(), statsIpY);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  drawFitted(strStats, statsHeadY);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextDatum(BR_DATUM);  // labels right-justified on their colons
+  int16_t labelW = 0;
+  for (uint8_t i = 0; i < STATS_ROWS; i++) labelW = max(labelW, (int16_t)tft.textWidth(String(labels[i]) + ":"));
+  for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString(String(labels[i]) + ":", statsLeftX + labelW, statsRowY + i * statsRowH);
+  statsValueX = statsLeftX + labelW + 10;  // values start past the longest label
+  tft.unloadFont();
+  xTaskNotify(netTaskHandle, NET_STATS, eSetBits);  // netTask fetches the totals
+}
+
+void drawStatsValues() {
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  PrintStats s = stats;
+  statsDone = false;
+  xSemaphoreGive(dataMutex);
+
+  String v[STATS_ROWS];
+  if (s.ok) {
+    v[0] = String(s.jobs);
+    v[1] = s.countsOk ? String(s.done) : "--";
+    v[2] = s.countsOk ? String(s.cancelled) : "--";
+    v[3] = fmtDuration(s.printTime);
+    v[4] = String(s.filament / 1000.0, 2) + " m";  // metres, like Fluidd
+    v[5] = fmtDuration(s.longest);
+  } else {
+    for (uint8_t i = 0; i < STATS_ROWS; i++) v[i] = "--";  // printer off or no history
+  }
+  tft.loadFont(AA_FONT_SMALL, LittleFS);
+  tft.setTextDatum(BL_DATUM);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString(v[i], statsValueX, statsRowY + i * statsRowH);
+  tft.unloadFont();
+}
+
+String fmtDuration(float secs) {  // Xh Ym like Fluidd, no days
+  uint32_t t = secs;
+  unsigned h = t / 3600, m = (t % 3600) / 60;
+  char buf[24];
+  if (h) snprintf(buf, sizeof(buf), "%uh %um", h, m);
+  else snprintf(buf, sizeof(buf), "%um", m);
+  return buf;
+}
+
+void closeStats() {
+  statsOn = false;
+  restoreScreen();
+  xTaskNotify(netTaskHandle, NET_POLL_NOW, eSetBits);  // fresh poll fills in the rest
+}
+
+void restoreScreen() {  // redraw what the stats covered
+  tft.fillRect(0, belowClockY, 239, SCREEN_H - belowClockY, TFT_BLACK);
+  saverOn = false;
+  if (printerName == "") {
+    showSleep = false;
+    handlePrinterOffLine();  // offline picture, screen saver starts its wait again
+    return;
+  }
+  handlePrinterOffLine();  // name, headings, version
+  lastNozzleTemp = round(nozzleTemp);
+  handleGauge(nozzleGauge, lastNozzleTemp);
+  lastBedTemp = round(bedTemp);
+  handleGauge(bedGauge, lastBedTemp);
+
+  if (currentState == STATE_PRINTING) {
+    handleGauge(progressGauge, progressPercent);
+    tft.loadFont(AA_FONT_SMALL, LittleFS);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    drawFileName();
+    tft.unloadFont();
+    if (thumbKeep) handleThumbLayers(true);  // redraw the kept one
+    else if (!thumbDone && thePrintFileRaw != "") requestThumbnail(thePrintFileRaw);  // unless one came in during stats
+    redrawETA = true;
+  } else if (currentState == STATE_PREP) {
+    showIdle = false;  // heating picture on the next poll
+  } else if (justFinished) {
+    if (finishedOK) handleTimeUsed();
+    else handlePrintFailed();
+    handleGauge(progressGauge, 0);
+  } else {
+    showIdle = false;  // idle picture on the next poll
+  }
+}
+
+// netTask: job totals from Moonraker history
+void serviceStats(const String &base, bool online) {
+  PrintStats s = {};
+  if (online) s.ok = fetchStats(base, s);
+  if (s.ok) s.countsOk = fetchJobCounts(base, s);
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  stats = s;
+  statsDone = true;
+  xSemaphoreGive(dataMutex);
+}
+
+bool fetchStats(const String &base, PrintStats &s) {
+  HTTPClient http;
+  beginHTTP(http, base + "/server/history/totals");
+  if (http.GET() != 200) {
+    http.end();
+    return false;
+  }
+  JsonDocument doc;
+  DeserializationError error = deserializeJson(doc, http.getString());
+  http.end();
+  if (error) return false;
+  JsonObject t = doc["result"]["job_totals"];
+  s.jobs = (uint32_t)(t["total_jobs"] | 0.0f);
+  s.printTime = t["total_print_time"] | 0.0f;
+  s.filament = t["total_filament_used"] | 0.0f;
+  s.longest = t["longest_print"] | 0.0f;
+  return true;
+}
+
+// completed and cancelled, counted from the job list
+bool fetchJobCounts(const String &base, PrintStats &s) {
+  JsonDocument filter;
+  filter["result"]["jobs"][0]["status"] = true;
+  uint32_t start = 0;
+  for (uint8_t page = 0; page < 50; page++) {  // 100 jobs a page, 5000 max
+    HTTPClient http;
+    beginHTTP(http, base + "/server/history/list?limit=100&start=" + String(start));
+    http.useHTTP10(true);  // no chunking, so it can be parsed as it arrives
+    if (http.GET() != 200) {
+      http.end();
+      return false;
+    }
+    JsonDocument doc;
+    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+    http.end();
+    if (error) return false;
+    JsonArray jobs = doc["result"]["jobs"];
+    for (JsonObject j : jobs) {
+      const char *st = j["status"] | "";
+      if (!strcmp(st, "completed")) s.done++;
+      else if (!strcmp(st, "cancelled")) s.cancelled++;
+    }
+    if (jobs.size() < 100) break;  // last page
+    start += jobs.size();
+  }
+  return true;
 }
 
 // ============================================================
@@ -1362,6 +1635,7 @@ void handlePrinterUpdate() {
   tzOverride = server.hasArg("tzOverride");
   if (server.hasArg("tzOverrideOffset")) tzOverrideOffset = server.arg("tzOverrideOffset").toInt();
   if (server.hasArg("thumbColour")) thumbColour = server.arg("thumbColour").toInt();
+  thumbLayers = server.hasArg("thumbLayers");
   ntfyEnabled = server.hasArg("ntfyEnabled");
   if (server.hasArg("ntfyServer")) {
     ntfyServer = server.arg("ntfyServer");
@@ -1404,6 +1678,7 @@ void handlePrinterUpdate() {
   showSleep = false;
   showIdle = false;
   saverOn = false;
+  statsOn = false;
   justFinished = false;
   currentState = STATE_IDLE;
   lastState = STATE_IDLE;
@@ -1480,6 +1755,9 @@ String getPrinterSetup() {
           + "><span style='background:" + (i == 0 ? String("linear-gradient(135deg,#e53935,#fdd835,#43a047,#1e88e5,#8e24aa)") : String(bg)) + "'></span></label>";
   }
   printerForm.replace("%THUMB_COLOUR%", sw + "</div>");  // first square = slicer's colours
+  printerForm.replace("%LBL_THUMB_LAYERS%", String(wcThumbLayers));
+  printerForm.replace("%LBL_THUMB_LAYERS_HINT%", String(wcThumbLayersHint));
+  printerForm.replace("%thumbLayersState%", thumbLayers ? "checked" : "");
   return printerForm;
 }
 
@@ -1499,6 +1777,7 @@ void writeSettings() {  // NVS survives sketch and LittleFS uploads
   prefs.putBool("tzOverride", tzOverride);
   prefs.putInt("tzOvrOffset", tzOverrideOffset);  // NVS keys max 15 chars
   prefs.putUChar("thumbColour", thumbColour);
+  prefs.putBool("thumbLayers", thumbLayers);
   prefs.end();
 }
 
@@ -1520,6 +1799,7 @@ void readSettings() {
     tzOverride = prefs.getBool("tzOverride", tzOverride);
     tzOverrideOffset = prefs.getInt("tzOvrOffset", tzOverrideOffset);
     thumbColour = prefs.getUChar("thumbColour", thumbColour);
+    thumbLayers = prefs.getBool("thumbLayers", thumbLayers);
   }
   if (prefs.isKey("netName")) strlcpy(netName, prefs.getString("netName").c_str(), sizeof(netName));
   prefs.end();
@@ -1725,9 +2005,46 @@ uint8_t thumbScale = 1;      // keep every Nth pixel/row
 int thumbOffX = 0, thumbOffY = 0;
 uint16_t thumbLine[THUMB_MAX_W];
 
-uint8_t thumbPass = 0;               // 1 = find shade range, 2 = draw recoloured
+uint8_t thumbPass = 0;               // 1 = scan shades and rows, 0 = draw
+bool thumbRecolour = false;          // draw in the web page colour
 uint8_t thumbLo = 0, thumbHi = 255;  // object's shade range (2nd-90th percentile)
 uint16_t thumbHist[256];             // shade counts from pass 1
+
+#define THUMB_DIM_LO 90                    // unprinted layers: grey range 0-255
+#define THUMB_DIM_HI 190
+int16_t thumbTop = 0, thumbBot = 0;        // object's first and last row
+uint8_t thumbRowSolid[THUMB_BOX];          // object pixels in each row
+int16_t thumbCut = -1;                     // rows above it are dimmed, -1 = none
+int16_t thumbRowLo = 0, thumbRowHi = THUMB_BOX;  // rows to push
+#define PANEL_RADIUS 8                     // thumbnail card's corner radius
+
+uint16_t panel565() {
+  return ((THUMB_PANEL[0] >> 3) << 11) | ((THUMB_PANEL[1] >> 2) << 5) | (THUMB_PANEL[2] >> 3);
+}
+
+uint8_t panelInset(int16_t row) {  // pixels cut off each end of a card row
+  int16_t d = min(row, (int16_t)(THUMB_BOX - 1 - row));
+  if (d >= PANEL_RADIUS) return 0;
+  float dy = PANEL_RADIUS - d - 0.5f;
+  return PANEL_RADIUS - (uint8_t)(sqrtf(PANEL_RADIUS * PANEL_RADIUS - dy * dy) + 0.5f);
+}
+
+void drawThumbPanel() {  // rounded grey card behind the thumbnail
+  uint16_t c = panel565();
+  for (int16_t r = 0; r < THUMB_BOX; r++) {
+    uint8_t in = panelInset(r);
+    tft.drawFastHLine(graphicX + in, graphicY + r, THUMB_BOX - 2 * in, c);
+  }
+}
+
+uint16_t blend565(uint16_t bg, uint16_t fg, uint8_t a) {  // fg over bg, a 0-255
+  if (a == 255) return fg;
+  if (a == 0) return bg;
+  uint16_t r = ((bg >> 11) * (255 - a) + (fg >> 11) * a) / 255;
+  uint16_t g = (((bg >> 5) & 63) * (255 - a) + ((fg >> 5) & 63) * a) / 255;
+  uint16_t b = ((bg & 31) * (255 - a) + (fg & 31) * a) / 255;
+  return (r << 11) | (g << 5) | b;
+}
 
 uint8_t pixelAlpha(PNGDRAW *pDraw, int x) {  // 255 when the PNG has no alpha
   if (pDraw->iBpp != 8) return 255;
@@ -1748,8 +2065,27 @@ bool nearColour(uint16_t a, uint16_t b) {  // RGB565, within ~24 per channel
   return abs((a >> 11) - (b >> 11)) <= 3 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 6 && abs((a & 31) - (b & 31)) <= 3;
 }
 
+uint16_t boostPixel(uint16_t c) {  // same boost as the BMPs: darks lifted, more colour
+  static uint8_t lut[256];
+  static bool ready = false;
+  if (!ready) {
+    for (int v = 0; v < 256; v++) lut[v] = (v < 12) ? 0 : (uint8_t)(255.0f * powf(v / 255.0f, 0.7f) + 0.5f);  // gamma 0.7, black stays black
+    ready = true;
+  }
+  int ch[3] = { lut[(c >> 11) << 3], lut[((c >> 5) & 63) << 2], lut[(c & 31) << 3] };
+  int grey = (ch[0] * 77 + ch[1] * 150 + ch[2] * 29) >> 8;
+  for (int i = 0; i < 3; i++) {
+    int v = grey + (ch[i] - grey) * 3 / 2;  // saturation x1.5
+    v = 64 + (v - 64) * 11 / 10;            // contrast x1.1
+    ch[i] = constrain(v, 0, 255);
+  }
+  return ((ch[0] >> 3) << 11) | ((ch[1] >> 2) << 5) | (ch[2] >> 3);
+}
+
 int pngDraw(PNGDRAW *pDraw) {
   if (pDraw->y % thumbScale) return 1;  // skipped row
+  int y = pDraw->y / thumbScale;
+  if (y >= THUMB_BOX || (thumbPass == 0 && (y < thumbRowLo || y >= thumbRowHi))) return 1;  // row unchanged
   int w = pDraw->iWidth / thumbScale;
   if (w > THUMB_BOX) w = THUMB_BOX;
   png.getLineAsRGB565(pDraw, thumbLine, PNG_RGB565_LITTLE_ENDIAN, 0xffffffff);
@@ -1758,29 +2094,82 @@ int pngDraw(PNGDRAW *pDraw) {
     thumbBg = thumbLine[0];
   }
   const uint8_t *rgb = THUMB_RGB[thumbColour];
+  bool dim = y < thumbCut;
+  uint8_t solid = 0;
+  uint16_t panel = panel565();
+  uint8_t inset = panelInset(thumbOffY + y);
   for (int i = 0; i < w; i++) {
     uint16_t c = thumbLine[i * thumbScale];
     uint8_t a = pixelAlpha(pDraw, i * thumbScale);
-    if (thumbHasBg && nearColour(c, thumbBg)) a = 0;  // background goes black
+    if (thumbHasBg && nearColour(c, thumbBg)) a = 0;  // background shows the card
     uint8_t s = pixelShade(c);
     if (thumbPass == 1) {
+      if (a >= 128) solid++;
       if (a >= 128 && thumbHist[s] < 65535) thumbHist[s]++;
       continue;
     }
-    if (thumbPass == 2) {
+    if (thumbRecolour) {
       uint16_t lvl = (thumbHi > thumbLo) ? 102 + (s < thumbLo ? 0 : s - thumbLo) * 153 / (thumbHi - thumbLo) : 255;  // stretch to 40-100%
       if (lvl > 255) lvl = 255;
-      lvl = lvl * a / 255;  // soft edges, background stays black
       c = ((rgb[0] * lvl / 255) >> 3) << 11 | ((rgb[1] * lvl / 255) >> 2) << 5 | ((rgb[2] * lvl / 255) >> 3);
-    } else if (thumbHasBg && a == 0) {
-      c = 0;
+    } else {
+      c = boostPixel(c);  // slicer's colours, brightened for the panel
     }
+    if (dim) {  // unprinted layer: grey, lifted above what the CYD crushes
+      uint8_t g = THUMB_DIM_LO + pixelShade(c) * (THUMB_DIM_HI - THUMB_DIM_LO) / 255;
+      c = ((g >> 3) << 11) | ((g >> 2) << 5) | (g >> 3);
+    }
+    c = blend565(panel, c, a);  // soft edges onto the card
+    int16_t x = thumbOffX + i;
+    if (x < inset || x >= THUMB_BOX - inset) c = 0;  // outside the rounded corner
     thumbLine[i] = (c >> 8) | (c << 8);  // big endian for pushImage
   }
-  if (thumbPass == 1) return 1;
-  int y = pDraw->y / thumbScale;
-  if (y < THUMB_BOX) tft.pushImage(graphicX + thumbOffX, graphicY + thumbOffY + y, w, 1, thumbLine);
+  if (thumbPass == 1) {
+    thumbRowSolid[y] = solid;
+    if (solid) {
+      if (thumbTop < 0) thumbTop = y;
+      thumbBot = y;
+    }
+    return 1;
+  }
+  tft.pushImage(graphicX + thumbOffX, graphicY + thumbOffY + y, w, 1, thumbLine);
   return 1;  // return 1 to continue decoding
+}
+
+int16_t layerCut() {  // first full colour row, -1 = no layer fill
+  if (!thumbLayers || totalLayers <= 0) return -1;
+  int16_t done = constrain(curLayer - 1, 0, totalLayers);  // current layer is still printing
+  uint32_t total = 0, acc = 0;
+  for (int16_t r = thumbTop; r <= thumbBot; r++) total += thumbRowSolid[r];
+  uint32_t target = total * done / totalLayers;  // colour the same share of the object's pixels
+  for (int16_t r = thumbBot; r >= thumbTop; r--) {
+    if (acc >= target) return r + 1;
+    acc += thumbRowSolid[r];
+  }
+  return thumbTop;
+}
+
+void handleThumbLayers(bool full) {  // redraw rows a finished layer changed
+  if (!thumbKeep) return;
+  int16_t cut = layerCut();
+  int16_t a = max(thumbCut, (int16_t)0), b = max(cut, (int16_t)0);
+  thumbRowLo = full ? 0 : min(a, b);
+  thumbRowHi = full ? THUMB_BOX : max(a, b);
+  thumbCut = cut;
+  if (thumbRowLo < thumbRowHi && png.openRAM(thumbKeep, thumbKeepLen, pngDraw) == PNG_SUCCESS) {
+    thumbPass = 0;
+    tft.startWrite();
+    if (full) drawThumbPanel();
+    png.decode(NULL, 0);
+    tft.endWrite();
+    png.close();
+  }
+  thumbRowLo = 0;
+  thumbRowHi = THUMB_BOX;
+  if (!thumbLayers) {  // turned off: back to full colour, done
+    free(thumbKeep);
+    thumbKeep = nullptr;
+  }
 }
 
 // ============================================================
@@ -1794,7 +2183,7 @@ void requestThumbnail(const String &rawPath) {
 }
 
 void handleThumbnail() {
-  if (!thumbDone) return;
+  if (!thumbDone || statsOn) return;  // stats showing: draw it after
 
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   uint8_t *buf = thumbBuffer;
@@ -1804,7 +2193,14 @@ void handleThumbnail() {
   xSemaphoreGive(dataMutex);
 
   if (printerName != "" && currentState == STATE_PRINTING) {
-    if (!buf || !drawThumbnail(buf, len)) {  // PNG decode to screen
+    if (buf && drawThumbnail(buf, len)) {  // PNG decode to screen
+      if (thumbLayers) {  // keep it for layer redraws
+        free(thumbKeep);
+        thumbKeep = buf;
+        thumbKeepLen = len;
+        buf = nullptr;
+      }
+    } else {
       drawBmp(LittleFS, PRINTING_IMAGE, graphicX + 7, graphicY + 7);
     }
   }
@@ -1824,12 +2220,22 @@ bool drawThumbnail(uint8_t *buf, int len) {
     if (thumbScale < 1) thumbScale = 1;
     thumbOffX = (THUMB_BOX - min(w / thumbScale, THUMB_BOX)) / 2;  // centre small ones
     thumbOffY = (THUMB_BOX - min(h / thumbScale, THUMB_BOX)) / 2;
-    thumbPass = 0;
-    if (thumbColour > 0 && thumbColour < THUMB_COLOURS) {
+    thumbRecolour = thumbColour > 0 && thumbColour < THUMB_COLOURS;
+    thumbCut = -1;
+    thumbRowLo = 0;
+    thumbRowHi = THUMB_BOX;
+    if (thumbRecolour || thumbLayers) {
       memset(thumbHist, 0, sizeof(thumbHist));
+      memset(thumbRowSolid, 0, sizeof(thumbRowSolid));
+      thumbTop = -1;
       thumbPass = 1;
-      png.decode(NULL, 0);  // find the shade range first
+      png.decode(NULL, 0);  // find the shade range and object rows first
       png.close();
+      if (thumbTop < 0) {  // nothing solid, use the whole image
+        thumbTop = 0;
+        thumbBot = min(h / thumbScale, THUMB_BOX) - 1;
+        memset(thumbRowSolid, 1, sizeof(thumbRowSolid));  // every row counts the same
+      }
       uint32_t n = 0, acc = 0;
       for (int i = 0; i < 256; i++) n += thumbHist[i];
       thumbLo = 0;
@@ -1840,9 +2246,11 @@ bool drawThumbnail(uint8_t *buf, int len) {
         if (acc > n * 9 / 10) { thumbHi = i; break; }
       }
       png.openRAM(buf, len, pngDraw);
-      thumbPass = 2;
+      thumbCut = layerCut();
     }
+    thumbPass = 0;
     tft.startWrite();
+    drawThumbPanel();
     rc = png.decode(NULL, 0);
     tft.endWrite();
     png.close();
