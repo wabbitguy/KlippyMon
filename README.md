@@ -18,7 +18,7 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Print filename display
 - Automatic chamber temperature detection (QIDI, Creality K1 series, and others)
 - Push notifications via ntfy (print complete and stall/jam alerts)
-- Seven language support (English, French, German, Spanish, Dutch, Portuguese, Turkish)
+- Seven language support (English, French, German, Spanish, Dutch, Portuguese, Italian, Turkish)
 - Dark-themed web UI for configuration — no recompiling needed
 - Auto-detection of printer temperature limits
 - No timezone setup required. Autoset up based on your IP.
