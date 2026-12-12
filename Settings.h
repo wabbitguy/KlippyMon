@@ -64,6 +64,7 @@ const uint8_t THUMB_RGB[][3] = {
 };
 const uint8_t THUMB_COLOURS = sizeof(THUMB_RGB) / 3;
 const uint8_t THUMB_PANEL[3] = {70, 80, 95};  // grey card behind thumbnails, so black parts show
+#define THUMB_LINE TFT_YELLOW  // layer fill: line on the layer printing now
 
 // ── Screen saver ───────────────────────────────────────────
 #define SCREENSAVER_MINUTES 10 //offline mins before Matrix rain shows up
