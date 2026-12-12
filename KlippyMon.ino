@@ -10,7 +10,7 @@
 
 //#define FORMAT_LittleFS  // Wipe LittleFS and all files! Disable after use.
 
-#define VERSION "v4.8"
+#define VERSION "v4.9"
 #define hostNameCYD "KlippyMon"
 #define CONFIG "/config.txt"  // pre-4.2 settings, read once then moved to NVS
 
@@ -1302,7 +1302,7 @@ void updatePrinterDisplay(PrinterState state) {
         lastProgress = progressPercent;
         handleGauge(progressGauge, lastProgress);
       }
-      handleThumbLayers(false);  // fill finished layers
+      handleThumbLayers(false);  // fill printed layers
      ntfyCheckStall(progress, toolheadX, toolheadY, toolheadZ, toolheadE);  // was progressPercent
 
       // ── Chamber temp ──────────────────────────────────────
@@ -2118,6 +2118,7 @@ int pngDraw(PNGDRAW *pDraw) {
     if (dim) {  // unprinted layer: grey, lifted above what the CYD crushes
       uint8_t g = THUMB_DIM_LO + pixelShade(c) * (THUMB_DIM_HI - THUMB_DIM_LO) / 255;
       c = ((g >> 3) << 11) | ((g >> 2) << 5) | (g >> 3);
+      if (y == thumbCut - 1) c = THUMB_LINE;  // layer printing now
     }
     c = blend565(panel, c, a);  // soft edges onto the card
     int16_t x = thumbOffX + i;
@@ -2138,10 +2139,11 @@ int pngDraw(PNGDRAW *pDraw) {
 
 int16_t layerCut() {  // first full colour row, -1 = no layer fill
   if (!thumbLayers || totalLayers <= 0) return -1;
-  int16_t done = constrain(curLayer - 1, 0, totalLayers);  // current layer is still printing
+  int16_t lay = constrain(curLayer, 1, totalLayers);
+  float done = constrain(progress, (lay - 1) / (float)totalLayers, lay / (float)totalLayers);  // progress fills in the layer printing now
   uint32_t total = 0, acc = 0;
   for (int16_t r = thumbTop; r <= thumbBot; r++) total += thumbRowSolid[r];
-  uint32_t target = total * done / totalLayers;  // colour the same share of the object's pixels
+  uint32_t target = total * done;  // colour the same share of the object's pixels
   for (int16_t r = thumbBot; r >= thumbTop; r--) {
     if (acc >= target) return r + 1;
     acc += thumbRowSolid[r];
@@ -2153,7 +2155,7 @@ void handleThumbLayers(bool full) {  // redraw rows a finished layer changed
   if (!thumbKeep) return;
   int16_t cut = layerCut();
   int16_t a = max(thumbCut, (int16_t)0), b = max(cut, (int16_t)0);
-  thumbRowLo = full ? 0 : min(a, b);
+  thumbRowLo = full ? 0 : min(a, b) - (a != b && min(a, b) > 0);  // plus the progress line row
   thumbRowHi = full ? THUMB_BOX : max(a, b);
   thumbCut = cut;
   if (thumbRowLo < thumbRowHi && png.openRAM(thumbKeep, thumbKeepLen, pngDraw) == PNG_SUCCESS) {
