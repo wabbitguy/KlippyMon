@@ -1,4 +1,4 @@
-# KlippyMon v4.8
+# KlippyMon v4.9
 ### A Klipper 3D Printer Monitor for the ESP32 CYD (Cheap Yellow Display)
 
 **Wabbit Wanch Design © 2026**
@@ -33,6 +33,7 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Used Fluidd printer name (see Naming Your KlippyMon)
 - Print Thumbnail colour control
 - Added touch to get printer stats
+- Better progress shown for thumbnails progress
 
 ---
 
