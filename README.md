@@ -1,4 +1,4 @@
-# KlippyMon v4.8
+# KlippyMon v5.0
 ### A Klipper 3D Printer Monitor for the ESP32 CYD (Cheap Yellow Display)
 
 **Wabbit Wanch Design © 2026**
@@ -33,6 +33,10 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Used Fluidd printer name (see Naming Your KlippyMon)
 - Print Thumbnail colour control
 - Added touch to get printer stats
+- Stats show completed and cancelled prints, with a progress bar while they're counted
+- Print Cancelled screen, separate from Print Failed
+- Print thumbnail sits on a grey card so black prints show up
+- Fill Thumbnail by Layer: the thumbnail starts dimmed and fills in with colour as the print goes
 
 ---
 
@@ -54,7 +58,9 @@ Install the following libraries via Arduino Library Manager:
 - TFT_eSPI
 - ArduinoJson
 - WiFiManager
+- TimeLib (Time by Michael Margolis)
 - PNGdec
+- XPT2046_Touchscreen (by Paul Stoffregen)
 - LittleFS (included with ESP32 Arduino core)
 
 ---
@@ -139,6 +145,7 @@ KlippyMon has a built-in web interface accessible from any browser on your local
 | 24 Hour Clock | Toggle between 12 and 24 hour time display |
 | InvertColor | Fixes white/black inversion |
 | Thumbnail | Rainbow slicer default colours - others ignore slicer colours |
+| Fill Thumbnail by Layer | Thumbnail starts dimmed and fills in with colour as the print goes |
 | TZ Override | Allows TZ to be set via UTC until TZ servers are updated |
 
 If you want to use nfty for notifications, read the section in this document about the options for setup.
@@ -180,6 +187,20 @@ Supported chamber sensor names:
 If your printer's chamber sensor uses a different name in `printer.cfg`, it will not be detected automatically.
 
 The chamber temperature displays in **white** when the chamber is at ambient temperature and **red** when the chamber heater is actively heating.
+
+---
+
+## Stats Screen
+
+Tap the screen to see the printer's stats from Moonraker's print history: jobs, completed, cancelled, print time, filament used and longest print. KlippyMon's network name and IP address are shown at the top. Tap again to go back, or it goes back on its own 20 seconds after the numbers show.
+
+Completed and cancelled are counted from the job list, so the first time can take a while on a printer with a long history. QIDI printers keep a copy of each print's preview pictures with every job, so they're the slowest: about 1,300 prints took 40 seconds. While it counts, the numbers show "..." and a progress bar fills along the bottom. KlippyMon remembers the count, so after that only new prints are read and the stats come up straight away.
+
+---
+
+## Fill Thumbnail by Layer
+
+Turn it on in the web UI (off by default). The print's thumbnail starts dimmed in grey and fills in with colour from the bottom up, with a yellow line across the layer being printed. Printers that report layers (sliced with Orca, PrusaSlicer or SuperSlicer, for example) fill by layer. Others, such as QIDI, fill by print progress.
 
 ---
 
@@ -363,4 +384,4 @@ ntfy app is developed by [Philipp Heckel](https://github.com/binwiederhier/ntfy)
 
 ---
 
-*KlippyMon v3.8 © 2026 Wabbit Wanch Design*
+*KlippyMon v5.0 © 2026 Wabbit Wanch Design*
