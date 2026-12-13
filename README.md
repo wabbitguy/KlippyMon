@@ -3,7 +3,7 @@
 
 **Wabbit Wanch Design © 2026**
 
-<img width="406" alt="KlippyMon" src="https://github.com/user-attachments/assets/b64b6ed6-1043-48fb-87f9-e83f3e19dd32" />
+<img width="400" alt="Progress" src="https://github.com/user-attachments/assets/a765da4b-211e-4dd7-a9eb-b660968a42cc" />
 
 KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipper-based printers. It connects to your printer's Moonraker API over WiFi and displays real-time print status, temperatures, progress, ETA, and thumbnail previews — all on a compact 2.8" colour TFT.
 
@@ -69,7 +69,17 @@ Install the following libraries via Arduino Library Manager:
 <img width="240" height="315" alt="Progress" src="https://github.com/user-attachments/assets/e25fa739-13da-4165-ade8-73d7765d6bc9" />
 
 ---
+## KlippyMon Stats
 
+First time stats are read, depending on the printer, can take up to a minute or more and you'll see a progress bar at the bottom of the display. Let it finished as this process will only happen once for the selected printer. After this, stats will be updated within a few seconds.
+
+<img width="354" alt="Printer_Stats_1st" src="https://github.com/user-attachments/assets/3d78d081-570c-4e4b-ba4d-cad8ba61c594" />
+
+After the stats are loaded, the display will update with the information stored on the printer.
+
+<img width="354" alt="Printer_Stats" src="https://github.com/user-attachments/assets/a1a42343-26b9-4f63-957c-2dce2430e1e8" />
+
+---
 ## Naming Your KlippyMon
 
 1. By default, you reach KlippyMon at `http://KlippyMon.local` (or its IP address).
@@ -134,7 +144,7 @@ http://klippymon.local
 
 KlippyMon has a built-in web interface accessible from any browser on your local network at `http://klippymon.local` or the IP address shown on the display.
 
-<img width="535" alt="image" src="https://github.com/user-attachments/assets/09df8ddf-dc00-4b36-8d88-a73580af3c64" />
+<img width="640" alt="Printer_Settings" src="https://github.com/user-attachments/assets/ceb48f87-c291-4553-b6b8-2aad66df0d48" />
 
 > **Tip:** If `klippymon.local` doesn't work on your network, use the IP address shown on the KlippyMon display when it is waiting for your printer to come online. It will be shown at the bottom of the screen, for example: `KlippyMon 192.168.1.45`
 
