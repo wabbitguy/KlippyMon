@@ -3,8 +3,7 @@
 
 **Wabbit Wanch Design © 2026**
 
-<img width="480" height="710" alt="Success" src="https://github.com/user-attachments/assets/24e3e37d-d5f5-41eb-8d7b-8b91401bdf6d" />
-
+<img width="406" alt="KlippyMon" src="https://github.com/user-attachments/assets/b64b6ed6-1043-48fb-87f9-e83f3e19dd32" />
 
 KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipper-based printers. It connects to your printer's Moonraker API over WiFi and displays real-time print status, temperatures, progress, ETA, and thumbnail previews — all on a compact 2.8" colour TFT.
 
@@ -33,6 +32,7 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Used Fluidd printer name (see Naming Your KlippyMon)
 - Print Thumbnail colour control
 - Added touch to get printer stats
+- Better progress shown for thumbnails progress
 - Stats show completed and cancelled prints, with a progress bar while they're counted
 - Print Cancelled screen, separate from Print Failed
 - Print thumbnail sits on a grey card so black prints show up
