@@ -10,7 +10,7 @@
 
 //#define FORMAT_LittleFS  // Wipe LittleFS and all files! Disable after use.
 
-#define VERSION "v4.9"
+#define VERSION "v5.0"
 #define hostNameCYD "KlippyMon"
 #define CONFIG "/config.txt"  // pre-4.2 settings, read once then moved to NVS
 
@@ -66,6 +66,10 @@ XPT2046_Touchscreen touchscreen(XPT2046_CS, XPT2046_IRQ);
 #define statsRowH 22
 #define statsLeftX 12
 #define STATS_ROWS 6
+#define statsBarX 20      // counting progress bar
+#define statsBarY 284
+#define statsBarW 200
+#define statsBarH 10
 
 struct PrintStats {
   bool ok;
@@ -76,6 +80,9 @@ struct PrintStats {
 PrintStats stats;
 volatile bool statsDone = false;  // netTask has fetched them
 bool statsOn = false;
+bool statsShown = false;  // values drawn, 20 s timer running
+volatile uint8_t statsPct = 255;  // job count progress from netTask, 255 = no bar
+uint8_t statsBarPct = 255;  // what the bar shows
 uint32_t statsAt = 0;
 int16_t statsValueX = 0;
 bool redrawETA = false;
@@ -243,6 +250,7 @@ void handleTouch();
 void openStats();
 void closeStats();
 void drawStatsValues();
+void drawStatsBar();
 void restoreScreen();
 String fmtDuration(float secs);
 void serviceStats(const String &base, bool online);
@@ -1361,11 +1369,12 @@ void handlePrinterStatus() {
 //  STATS SCREEN (tap to show, tap or 20 seconds to go back)
 // ============================================================
 void handleTouch() {
-  if (statsOn && millis() - statsAt >= STATS_MS) {
+  if (statsOn && statsShown && millis() - statsAt >= STATS_MS) {
     closeStats();
     return;
   }
   if (statsOn && statsDone) drawStatsValues();
+  if (statsOn && !statsShown) drawStatsBar();
   if (!(touchscreen.tirqTouched() && touchscreen.touched())) return;
   uint32_t lastTouched = millis();
   while (millis() - lastTouched < 60) {  // wait for release
@@ -1383,7 +1392,8 @@ void openStats() {
   String name = String(netName) + ".local";
   xSemaphoreGive(dataMutex);
   statsOn = true;
-  statsAt = millis();
+  statsShown = false;
+  statsPct = statsBarPct = 255;
 
   tft.fillRect(0, belowClockY, 239, SCREEN_H - belowClockY, TFT_BLACK);
   tft.loadFont(AA_FONT_SMALL, LittleFS);
@@ -1399,6 +1409,9 @@ void openStats() {
   for (uint8_t i = 0; i < STATS_ROWS; i++) labelW = max(labelW, (int16_t)tft.textWidth(String(labels[i]) + ":"));
   for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString(String(labels[i]) + ":", statsLeftX + labelW, statsRowY + i * statsRowH);
   statsValueX = statsLeftX + labelW + 10;  // values start past the longest label
+  tft.setTextDatum(BL_DATUM);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString("...", statsValueX, statsRowY + i * statsRowH);  // still counting
   tft.unloadFont();
   xTaskNotify(netTaskHandle, NET_STATS, eSetBits);  // netTask fetches the totals
 }
@@ -1420,11 +1433,23 @@ void drawStatsValues() {
   } else {
     for (uint8_t i = 0; i < STATS_ROWS; i++) v[i] = "--";  // printer off or no history
   }
+  tft.fillRect(statsValueX, statsRowY - statsRowH, SCREEN_W - statsValueX, STATS_ROWS * statsRowH, TFT_BLACK);  // clear the dots
+  tft.fillRect(statsBarX, statsBarY, statsBarW, statsBarH, TFT_BLACK);  // and the bar
   tft.loadFont(AA_FONT_SMALL, LittleFS);
   tft.setTextDatum(BL_DATUM);
   tft.setTextColor(TFT_GREEN, TFT_BLACK);
   for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString(v[i], statsValueX, statsRowY + i * statsRowH);
   tft.unloadFont();
+  statsShown = true;
+  statsAt = millis();  // 20 s from now
+}
+
+void drawStatsBar() {
+  uint8_t pct = statsPct;
+  if (pct > 100 || pct == statsBarPct) return;
+  if (statsBarPct > 100) tft.drawRect(statsBarX, statsBarY, statsBarW, statsBarH, TFT_DARKGREY);
+  statsBarPct = pct;
+  tft.fillRect(statsBarX + 2, statsBarY + 2, (statsBarW - 4) * pct / 100, statsBarH - 4, TFT_GREEN);
 }
 
 String fmtDuration(float secs) {  // Xh Ym like Fluidd, no days
@@ -1506,33 +1531,108 @@ bool fetchStats(const String &base, PrintStats &s) {
   return true;
 }
 
+struct YieldReader {  // big histories (QIDI) tripped the core 0 watchdog
+  Stream &s;
+  uint32_t n = 0;
+  int32_t size = 0;           // page bytes
+  float from = 0, span = 0;   // page's share of the count, %; span 0 = no bar
+  void tick() {
+    vTaskDelay(1);
+    if (span > 0 && size > 0) statsPct = min(99, (int)(from + span * n / size));
+  }
+  int read() {
+    if (++n % 1024 == 0) tick();
+    char c;
+    return s.readBytes(&c, 1) ? (uint8_t)c : -1;  // waits for data, read() doesn't
+  }
+  size_t readBytes(char *buf, size_t len) {
+    tick();
+    size_t r = s.readBytes(buf, len);
+    n += r;
+    return r;
+  }
+};
+
 // completed and cancelled, counted from the job list
+// oldest first; settled jobs are saved, so only new ones are read next time
+#define JOBS_RECHECK 5  // newest jobs read every time, one may still be printing
 bool fetchJobCounts(const String &base, PrintStats &s) {
+  Preferences p;
+  p.begin("jobcounts", false);
+  uint32_t n = p.getUInt("n", 0);  // settled jobs and their counts
+  uint32_t done = p.getUInt("done", 0);
+  uint32_t canc = p.getUInt("canc", 0);
+  double lastT = p.getDouble("t", 0);  // start time of the last settled job
+  uint32_t savedN = n, n0 = n;
   JsonDocument filter;
+  filter["result"]["count"] = true;
   filter["result"]["jobs"][0]["status"] = true;
-  uint32_t start = 0;
+  filter["result"]["jobs"][0]["start_time"] = true;
+  s.done = done;
+  s.cancelled = canc;
+  uint32_t idx = n ? n - 1 : 0;  // last settled job read again: same history?
+  uint32_t total = s.jobs;  // from totals until the list says
+  bool ok = true;
   for (uint8_t page = 0; page < 50; page++) {  // 100 jobs a page, 5000 max
     HTTPClient http;
-    beginHTTP(http, base + "/server/history/list?limit=100&start=" + String(start));
+    beginHTTP(http, base + "/server/history/list?order=asc&limit=100&start=" + String(idx));
     http.useHTTP10(true);  // no chunking, so it can be parsed as it arrives
     if (http.GET() != 200) {
       http.end();
-      return false;
+      ok = false;
+      break;
     }
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+    YieldReader rd{ http.getStream() };
+    uint32_t todo = (total > n0) ? total - n0 : 0;
+    if (todo > 100) {  // more than a page: show the bar
+      rd.size = http.getSize();
+      rd.from = (idx > n0) ? 100.0f * (idx - n0) / todo : 0;
+      rd.span = 100.0f * 100 / todo;
+    }
+    DeserializationError error = deserializeJson(doc, rd, DeserializationOption::Filter(filter));
     http.end();
-    if (error) return false;
+    if (error) {
+      ok = false;
+      break;
+    }
+    total = doc["result"]["count"] | 0;
     JsonArray jobs = doc["result"]["jobs"];
+    if (page == 0 && n && (n > total || jobs[0]["start_time"].as<double>() != lastT)) {  // other printer or jobs deleted
+      n = n0 = done = canc = 0;
+      lastT = 0;
+      savedN = UINT32_MAX;  // write the fresh count over the old one
+      s.done = s.cancelled = 0;
+      idx = 0;
+      continue;
+    }
     for (JsonObject j : jobs) {
+      if (idx < n) {  // the check job, already counted
+        idx++;
+        continue;
+      }
       const char *st = j["status"] | "";
-      if (!strcmp(st, "completed")) s.done++;
-      else if (!strcmp(st, "cancelled")) s.cancelled++;
+      uint8_t c = !strcmp(st, "completed"), x = !strcmp(st, "cancelled");
+      s.done += c;
+      s.cancelled += x;
+      if (idx + JOBS_RECHECK < total) {  // settled
+        n = idx + 1;
+        done += c;
+        canc += x;
+        lastT = j["start_time"] | 0.0;
+      }
+      idx++;
     }
     if (jobs.size() < 100) break;  // last page
-    start += jobs.size();
   }
-  return true;
+  if (n != savedN) {  // only write when there's more to keep
+    p.putUInt("n", n);
+    p.putUInt("done", done);
+    p.putUInt("canc", canc);
+    p.putDouble("t", lastT);
+  }
+  p.end();
+  return ok;
 }
 
 // ============================================================
@@ -2138,9 +2238,12 @@ int pngDraw(PNGDRAW *pDraw) {
 }
 
 int16_t layerCut() {  // first full colour row, -1 = no layer fill
-  if (!thumbLayers || totalLayers <= 0) return -1;
-  int16_t lay = constrain(curLayer, 1, totalLayers);
-  float done = constrain(progress, (lay - 1) / (float)totalLayers, lay / (float)totalLayers);  // progress fills in the layer printing now
+  if (!thumbLayers) return -1;
+  float done = constrain(progress, 0.0f, 1.0f);  // no layer info (QIDI): progress alone
+  if (totalLayers > 0) {
+    int16_t lay = constrain(curLayer, 1, totalLayers);
+    done = constrain(progress, (lay - 1) / (float)totalLayers, lay / (float)totalLayers);  // progress fills in the layer printing now
+  }
   uint32_t total = 0, acc = 0;
   for (int16_t r = thumbTop; r <= thumbBot; r++) total += thumbRowSolid[r];
   uint32_t target = total * done;  // colour the same share of the object's pixels
