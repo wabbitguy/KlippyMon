@@ -80,6 +80,7 @@ const uint8_t THUMB_PANEL[3] = {70, 80, 95};  // grey card behind thumbnails, so
 #define SUCCESS_IMAGE "/Success.bmp"    // 24-bit BMP, 110 x 110
 #define FAILURE_IMAGE "/Failure.bmp"    // 24-bit BMP, 96 x 96
 #define CANCEL_IMAGE "/Cancelled.bmp"  // 24-bit BMP, 96 x 96
+#define MAINT_IMAGE "/Maintenance.bmp"  // 24-bit BMP, up to 110 x 110, centred; idle picture + text if missing
 
 // ---------------- FONTS (in LittleFS /data folder) ----------------
 #define AA_FONT_SMALL "NotoSansBold15"  // 15 point sans serif bold
@@ -93,6 +94,9 @@ uint16_t maxNozzleTemp = 350;
 bool hasChamber = false;
 float chamberTemp = 0.0;
 float chamberTarget = 0.0;
+bool hasPurifier = false;    // U1 top cover fans
+bool hasQidiExhaust = false;  // QIDI exhaust (fan3) and side fan (fan2)
+uint8_t exhaustFan = 0, recircFan = 0;  // percent
 String extraExtruders = "";  // "&extruder1&extruder2..." on multi-tool printers
 String chamberSensorName = "";// depends what the brand calls their chamber
 
@@ -206,6 +210,13 @@ input:checked + .slider:before { transform: translateX(20px); }
 <button class='mok' onclick='window.location="/wifiReset"'>%WIFI_RESET_YES%</button>
 <button class='mno' onclick='document.getElementById("wm").classList.remove("open")'>%WIFI_RESET_CANCEL%</button>
 </div></div></div>
+<div class='mbg' id='mm'><div class='modal okm'>
+<h3>%MAINT_DONE_TITLE%</h3>
+<p>%MAINT_DONE_BODY%</p>
+<div class='mbtns'>
+<button class='mok okb' onclick='window.location="/maintDone"'>%MAINT_DONE_YES%</button>
+<button class='mno' onclick='document.getElementById("mm").classList.remove("open")'>%WIFI_RESET_CANCEL%</button>
+</div></div></div>
 <header>
 <h1>%TITLE_NAME%</h1>
 %APP_NAME%
@@ -231,6 +242,15 @@ input:checked + .slider:before { transform: translateX(20px); }
 <input type="text" name="ntfyToken" value="%NTFY_TOKEN_VAL%"></div>
 <div class="field"><label>%NTFY_STALL_MIN%</label>
 <input type="text" name="ntfyStallMin" value="%NTFY_STALL_MIN_VAL%"></div>
+</div>
+<div class="card">
+<h2>%SEC_MAINT%</h2>
+<div class="field"><div><label>%MAINT_HOURS%</label><div class="hint">%MAINT_OFF%</div></div>
+<input type="text" name="maintHours" value="%MAINT_HOURS_VAL%"></div>
+<div class="field"><div><label>%MAINT_MONTHS%</label><div class="hint">%MAINT_OFF%</div></div>
+<input type="text" name="maintMonths" value="%MAINT_MONTHS_VAL%"></div>
+<div class="field"><div class="hint">%MAINT_STATUS%</div>
+<button class="mok okb" type="button" onclick="document.getElementById('mm').classList.add('open')">%MAINT_DONE_BTN%</button></div>
 </div>
 <button class="btn btn-update" type="submit">%SAVE_BTN%</button>
 </form>

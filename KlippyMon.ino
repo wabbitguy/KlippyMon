@@ -10,7 +10,7 @@
 
 //#define FORMAT_LittleFS  // Wipe LittleFS and all files! Disable after use.
 
-#define VERSION "v5.0"
+#define VERSION "v5.3"
 #define hostNameCYD "KlippyMon"
 #define CONFIG "/config.txt"  // pre-4.2 settings, read once then moved to NVS
 
@@ -36,6 +36,9 @@
 #define belowClockY 44  // start of area below clock, used for fillRect clears
 #define chamberX 32     // for display a chamber temp if you have one
 #define chamberY 195    // ditto
+#define fanX 208        // U1 top cover fans, right of the picture
+#define exhaustY 171
+#define recircY 219
 #define toolLabelY 138  // active tool, in the nozzle gauge's bottom gap
 // ---------------- RGB LED ----------------
 #define RED_PIN 22
@@ -77,8 +80,10 @@ struct PrintStats {
   uint32_t jobs, done, cancelled;
   float printTime, filament, longest;  // seconds, mm, seconds
 };
-PrintStats stats;
+PrintStats stats;  // last saved, shown at once on a tap
 volatile bool statsDone = false;  // netTask has fetched them
+uint32_t statsDueAt = 0;  // print ended: fetch and save, 0 = none
+#define STATS_AFTER_MS 15000  // gives Moonraker time to file the job
 bool statsOn = false;
 bool statsShown = false;  // values drawn, 20 s timer running
 volatile uint8_t statsPct = 255;  // job count progress from netTask, 255 = no bar
@@ -89,6 +94,14 @@ bool redrawETA = false;
 String finishedFile = "";  // for redrawing the finished screen
 bool finishedOK = true;
 bool finishedCancelled = false;  // stopped by the user, not an error
+
+// ---------------- MAINTENANCE ----------------
+uint16_t maintHours = 0;  // print hours between services, 0 = off
+uint8_t maintMonths = 0;  // months between services, 0 = off
+uint32_t maintDate = 0;   // UTC of the last service, 0 = not started
+float maintBase = -1;     // printer's total print time then, -1 = take from next stats
+bool maintSent = false;   // ntfy sent for this service
+bool maintDue = false;
 
 // ---------------- PRINTER STATE ----------------
 bool foundPrinter = false;
@@ -141,6 +154,7 @@ struct PrinterData {
   float progress, nozzleTemp, nozzleTarget, bedTemp, bedTarget, printDuration, totalDuration;
   float toolX, toolY, toolZ, toolE;
   float chamberTemp, chamberTarget;
+  uint8_t exhaustFan, recircFan;
   int8_t tool;   // active tool, -1 = single tool
   int16_t layer, layers;  // slicer's layer info, 0 = none
   uint32_t seq;  // bumped after every poll
@@ -218,6 +232,10 @@ void drawMatrixCell(uint8_t col, int16_t row, uint16_t color);
 void handleTimeUsed();
 void handlePrintFailed();
 void handleETA();
+void drawChamber();
+void drawFans();
+void drawFan(const char *label, uint8_t percent, int16_t y);
+void handleSerial();
 void estimateTimeRemaining(float elapsedSeconds, float percentComplete, char *result);
 bool fetchPrinterData(const String &url, PrinterData &d);
 String lastJobStatus(const String &base);  // Moonraker history: how the last job ended
@@ -299,6 +317,7 @@ void setup() {
 
   readSettings();  // early, so an inverted panel is right from the WiFi setup screen on
   tft.invertDisplay(invertColours);
+  loadStats();  // last saved totals
 
   pinMode(RED_PIN, OUTPUT);
   pinMode(GREEN_PIN, OUTPUT);
@@ -325,6 +344,7 @@ void setup() {
   server.on("/", handle_OnConnect);
   server.on("/updatePrinterInfo", handlePrinterUpdate);
   server.on("/wifiReset", handleWifiReset);
+  server.on("/maintDone", handleMaintDone);
   server.begin();
   MDNS.addService("http", "tcp", 80);
 
@@ -349,11 +369,19 @@ void loop() {
   static time_t prevDisplay = 0;
   static uint8_t lastSyncHour = 99;
 
+  handleSerial();
+
   utc = now();
 
   if (utc != prevDisplay) {
     prevDisplay = utc;
     handle_ClockDisplay();
+    maintUpdate();  // service due?
+  }
+
+  if (statsDueAt && millis() - statsDueAt >= STATS_AFTER_MS) {  // print ended: save the new totals
+    statsDueAt = 0;
+    xTaskNotify(netTaskHandle, NET_STATS, eSetBits);
   }
 
   uint8_t currentHour = hour(toLocal(utc));
@@ -508,7 +536,7 @@ void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
     case nozzleGauge:
       theMove = arcEnd(gaugeValue, maxNozzleTemp);
       tft.drawSmoothArc(40, gaugeY, 32, 22, 40, 320, TFT_DARKGREY, TFT_BLACK, false);
-      tft.drawSmoothArc(40, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);
+      if (theMove > 40) tft.drawSmoothArc(40, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);  // 40-40 draws a full ring
       tft.fillCircle(40, gaugeY, 20, TFT_BLACK);
       tft.setTextColor((nozzleTarget != 0) ? TFT_RED : TFT_WHITE, TFT_BLACK);
       tft.drawString(String(gaugeValue), 40, dataY, 2);
@@ -532,7 +560,7 @@ void handleGauge(uint8_t whichGauge, int16_t gaugeValue) {
     case bedGauge:
       theMove = arcEnd(gaugeValue, maxBedTemp);
       tft.drawSmoothArc(200, gaugeY, 32, 22, 40, 320, TFT_DARKGREY, TFT_BLACK, false);
-      tft.drawSmoothArc(200, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);
+      if (theMove > 40) tft.drawSmoothArc(200, gaugeY, 32, 22, 40, theMove, TFT_GREEN, TFT_DARKGREY, false);  // 40-40 draws a full ring
       tft.fillCircle(200, gaugeY, 20, TFT_BLACK);
       tft.setTextColor((bedTarget != 0) ? TFT_RED : TFT_WHITE, TFT_BLACK);
       tft.drawString(String(gaugeValue), 200, dataY, 2);
@@ -668,6 +696,8 @@ void netTask(void *param) {
       failCount = 0;
       hasChamber = false;
       chamberSensorName = "";
+      hasPurifier = false;
+      hasQidiExhaust = false;
       extraExtruders = "";
       setupStep = 0;
       thumbPending = false;
@@ -725,6 +755,7 @@ void netTask(void *param) {
           thumbPending = false;
           serviceThumbnail(ip, port);
         }
+        if (!setupStep) serviceStats(base, true);  // fresh totals to save
         continue;
       }
       if ((int32_t)(nextPoll - ticks) <= 0) break;
@@ -897,6 +928,14 @@ bool fetchPrinterData(const String &url, PrinterData &d) {
     d.chamberTarget = doc["result"]["status"][chamberSensorName.c_str()]["target"] | 0.0;
   }
 
+  JsonObject purifier = doc["result"]["status"]["purifier"];  // zero if absent
+  d.exhaustFan = lround((purifier["exhaust_fan"]["speed"] | 0.0) * 100);
+  d.recircFan = lround((purifier["inner_fan"]["speed"] | 0.0) * 100);
+  if (hasQidiExhaust) {
+    d.exhaustFan = lround((doc["result"]["status"]["output_pin fan3"]["value"] | 0.0) * 100);
+    d.recircFan = lround((doc["result"]["status"]["output_pin fan2"]["value"] | 0.0) * 100);  // shown as AUX
+  }
+
   return true;
 }
 
@@ -959,6 +998,8 @@ void applyPrinterData(const PrinterData &d) {
   toolheadE = d.toolE;
   chamberTemp = d.chamberTemp;
   chamberTarget = d.chamberTarget;
+  exhaustFan = d.exhaustFan;
+  recircFan = d.recircFan;
   if (d.tool != activeTool) {
     activeTool = d.tool;
     lastNozzleTemp = 9999;  // redraw gauge with new tool
@@ -1027,6 +1068,9 @@ bool fetchPrinterObjects(const String &base) {
   }
   hasChamber = false;
   chamberSensorName = "";
+  hasPurifier = false;
+  hasQidiExhaust = false;
+  bool hasFan3 = false, hasHot = false;  // both = QIDI
   extraExtruders = "";
   for (JsonVariant obj : doc["result"]["objects"].as<JsonArray>()) {
     String name = obj.as<String>();
@@ -1034,8 +1078,12 @@ bool fetchPrinterObjects(const String &base) {
       chamberSensorName = name;
       hasChamber = true;
     }
+    if (name == "purifier") hasPurifier = true;
+    if (name == "output_pin fan3") hasFan3 = true;
+    if (name == "heater_generic hot") hasHot = true;
     if (name.length() > 8 && name.startsWith("extruder") && isDigit(name[8])) extraExtruders += "&" + name;  // extruder1, extruder2...
   }
+  hasQidiExhaust = hasFan3 && hasHot;
   Serial.println("Chamber: " + (hasChamber ? chamberSensorName : String("none")) + ", extra tools:" + extraExtruders);
   return true;
 }
@@ -1231,6 +1279,70 @@ PrinterState determinePrinterState() {
 }
 
 // ============================================================
+//  SERIAL MONITOR: ? = which CYD is this, reboot = restart
+// ============================================================
+void handleSerial() {
+  static String cmd = "";
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '?') {
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
+      String name = netName;
+      xSemaphoreGive(dataMutex);
+      Serial.println("KlippyMon " VERSION " - " + name + " - " + WiFi.localIP().toString());
+      cmd = "";
+    } else if (c == '\n' || c == '\r') {
+      cmd = "";
+    } else if (cmd.length() < 16) {
+      cmd += (char)tolower(c);
+    }
+    if (cmd == "reboot") {
+      Serial.println("Restarting...");
+      Serial.flush();
+      ESP.restart();
+    }
+  }
+}
+
+// ============================================================
+//  CHAMBER TEMP (left of the picture)
+// ============================================================
+void drawChamber() {
+  if (!hasChamber) return;
+  tft.loadFont(AA_FONT_SMALL, LittleFS);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("CHMBR", chamberX, chamberY);
+  tft.fillRect(0, chamberY + 6, 63, 18, TFT_BLACK);  // clear number line only
+  tft.setTextColor((chamberTarget > 0) ? TFT_RED : TFT_WHITE, TFT_BLACK);
+  tft.drawString(String((int)chamberTemp) + "C", chamberX, chamberY + 18);
+  tft.unloadFont();
+}
+
+// ============================================================
+//  EXHAUST / RECIRC FANS (right of the picture, hidden at 0%)
+// ============================================================
+void drawFans() {
+  if (!hasPurifier && !hasQidiExhaust) return;
+  tft.loadFont(AA_FONT_SMALL, LittleFS);
+  tft.setTextDatum(MC_DATUM);
+  drawFan("EXH", exhaustFan, exhaustY);
+  drawFan(hasQidiExhaust ? "AUX" : "RECRC", recircFan, recircY);
+  tft.unloadFont();
+}
+
+void drawFan(const char *label, uint8_t percent, int16_t y) {
+  if (percent == 0) {
+    tft.fillRect(177, y - 9, 62, 36, TFT_BLACK);
+    return;
+  }
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(label, fanX, y);
+  tft.fillRect(177, y + 9, 62, 18, TFT_BLACK);  // clear number line only
+  tft.drawString(String(percent) + "%", fanX, y + 18);
+}
+
+// ============================================================
 //  PHASE 3 — UPDATE DISPLAY
 // ============================================================
 void updatePrinterDisplay(PrinterState state) {
@@ -1263,9 +1375,21 @@ void updatePrinterDisplay(PrinterState state) {
 
       if (!showIdle && !justFinished) {
         tft.fillRect(0, statusZoneY, 239, statusZoneH, TFT_BLACK);
-        drawBmp(LittleFS, IDLE_IMAGE, graphicX + 7, graphicY + 7);
+        if (maintDue && LittleFS.exists(MAINT_IMAGE)) drawBmpCentred(MAINT_IMAGE);
+        else {
+          drawBmp(LittleFS, IDLE_IMAGE, graphicX + 7, graphicY + 7);
+          if (maintDue) {  // no picture for it: say so under the idle one
+            tft.loadFont(AA_FONT_SMALL, LittleFS);
+            tft.setTextDatum(BC_DATUM);
+            tft.setTextColor(TFT_ORANGE, TFT_BLACK);
+            tft.drawString(strMaintDue, 120, endTimeY);
+            tft.unloadFont();
+          }
+        }
         showIdle = true;
       }
+      drawChamber();
+      drawFans();
       activeETA = false;
       break;
 
@@ -1274,11 +1398,14 @@ void updatePrinterDisplay(PrinterState state) {
       tft.fillCircle(120, gaugeY, 20, TFT_BLACK);
       tft.setTextColor(TFT_WHITE, TFT_BLACK);
       tft.drawString(strPrep, 120, dataY, 2);
-      if (!showIdle) {
+      if (!showIdle || lastState != STATE_PREP) {  // replace idle/done picture
         tft.fillRect(0, statusZoneY, 239, statusZoneH, TFT_BLACK);
         drawBmp(LittleFS, HEATING_IMAGE, graphicX, graphicY);
         showIdle = true;
+        justFinished = false;
       }
+      drawChamber();
+      drawFans();
       activeETA = false;
       break;
 
@@ -1313,20 +1440,12 @@ void updatePrinterDisplay(PrinterState state) {
       handleThumbLayers(false);  // fill printed layers
      ntfyCheckStall(progress, toolheadX, toolheadY, toolheadZ, toolheadE);  // was progressPercent
 
-      // ── Chamber temp ──────────────────────────────────────
-      if (hasChamber) {
-        tft.loadFont(AA_FONT_SMALL, LittleFS);
-        tft.setTextDatum(MC_DATUM);
-        tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.drawString("CHMBR", chamberX, chamberY);
-        tft.fillRect(0, chamberY + 6, 63, 18, TFT_BLACK);  // clear number line only
-        tft.setTextColor((chamberTarget > 0) ? TFT_RED : TFT_WHITE, TFT_BLACK);
-        tft.drawString(String((int)chamberTemp) + "C", chamberX, chamberY + 18);
-        tft.unloadFont();
-      }
+      drawChamber();
+      drawFans();
       break;
 
     case STATE_COMPLETE:
+      statsDueAt = millis() | 1;  // save the new totals
       lastProgress = 0;
       handleGauge(progressGauge, 0);
 
@@ -1341,6 +1460,7 @@ void updatePrinterDisplay(PrinterState state) {
       break;
 
     case STATE_FAILED:
+      if (lastState != STATE_FAILED) statsDueAt = millis() | 1;  // save the new totals
       lastProgress = 0;
       handleGauge(progressGauge, 0);
 
@@ -1361,6 +1481,7 @@ void updatePrinterDisplay(PrinterState state) {
 // ============================================================
 void handlePrinterStatus() {
   currentState = determinePrinterState();
+  ntfyCheckPause(printState == "paused");
   updatePrinterDisplay(currentState);
   handleETA();
 }
@@ -1389,6 +1510,7 @@ void openStats() {
   const char *labels[STATS_ROWS] = { strJobs, strCompleted, strCancelled, strPrintTime, strFilament, strLongest };
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   statsDone = false;
+  bool saved = stats.ok;
   String name = String(netName) + ".local";
   xSemaphoreGive(dataMutex);
   statsOn = true;
@@ -1409,11 +1531,14 @@ void openStats() {
   for (uint8_t i = 0; i < STATS_ROWS; i++) labelW = max(labelW, (int16_t)tft.textWidth(String(labels[i]) + ":"));
   for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString(String(labels[i]) + ":", statsLeftX + labelW, statsRowY + i * statsRowH);
   statsValueX = statsLeftX + labelW + 10;  // values start past the longest label
-  tft.setTextDatum(BL_DATUM);
-  tft.setTextColor(TFT_GREEN, TFT_BLACK);
-  for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString("...", statsValueX, statsRowY + i * statsRowH);  // still counting
+  if (!saved) {
+    tft.setTextDatum(BL_DATUM);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    for (uint8_t i = 0; i < STATS_ROWS; i++) tft.drawString("...", statsValueX, statsRowY + i * statsRowH);  // still counting
+  }
   tft.unloadFont();
-  xTaskNotify(netTaskHandle, NET_STATS, eSetBits);  // netTask fetches the totals
+  if (saved) drawStatsValues();  // as of the last print, no wait
+  else xTaskNotify(netTaskHandle, NET_STATS, eSetBits);  // none yet: netTask fetches them
 }
 
 void drawStatsValues() {
@@ -1501,15 +1626,45 @@ void restoreScreen() {  // redraw what the stats covered
   }
 }
 
-// netTask: job totals from Moonraker history
+// netTask: job totals from Moonraker history, saved for when the printer's off
 void serviceStats(const String &base, bool online) {
   PrintStats s = {};
   if (online) s.ok = fetchStats(base, s);
   if (s.ok) s.countsOk = fetchJobCounts(base, s);
   xSemaphoreTake(dataMutex, portMAX_DELAY);
-  stats = s;
+  PrintStats old = stats;
+  if (s.ok && !s.countsOk && old.ok && old.countsOk) {  // count failed: keep the last one
+    s.countsOk = true;
+    s.done = old.done;
+    s.cancelled = old.cancelled;
+  }
+  if (s.ok) stats = s;  // failed: keep the saved ones
   statsDone = true;
   xSemaphoreGive(dataMutex);
+  if (s.ok && (!old.ok || s.countsOk != old.countsOk || s.jobs != old.jobs || s.done != old.done || s.cancelled != old.cancelled
+               || s.printTime != old.printTime || s.filament != old.filament || s.longest != old.longest)) {
+    Preferences p;
+    p.begin("stats", false);
+    p.putBytes("last", &s, sizeof(s));
+    p.end();
+  }
+}
+
+void loadStats() {
+  Preferences p;
+  if (!p.begin("stats", true)) return;  // never saved
+  if (p.getBytesLength("last") == sizeof(stats)) p.getBytes("last", &stats, sizeof(stats));
+  p.end();
+}
+
+void forgetStats() {  // other printer: saved totals aren't its
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  stats.ok = false;
+  xSemaphoreGive(dataMutex);
+  Preferences p;
+  p.begin("stats", false);
+  p.remove("last");
+  p.end();
 }
 
 bool fetchStats(const String &base, PrintStats &s) {
@@ -1636,6 +1791,83 @@ bool fetchJobCounts(const String &base, PrintStats &s) {
 }
 
 // ============================================================
+//  MAINTENANCE (print hours or months since the last service)
+// ============================================================
+void maintUpdate() {
+  if (!maintHours && !maintMonths) {
+    setMaintDue(false);
+    return;
+  }
+  if (!maintDate) {  // just turned on: count from now
+    if (utc < 1700000000) return;  // no clock yet
+    maintDate = utc;
+    maintBase = -1;
+    saveMaint();
+  }
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  bool ok = stats.ok;
+  float t = stats.printTime;
+  xSemaphoreGive(dataMutex);
+  if (ok && (maintBase < 0 || t < maintBase)) {  // first totals, or history cleared / other printer
+    maintBase = t;
+    saveMaint();
+  }
+  bool due = maintHours && ok && t - maintBase >= maintHours * 3600.0f;
+  if (maintMonths && utc >= maintDueDate()) due = true;
+  setMaintDue(due);
+}
+
+time_t maintDueDate() {  // last service plus maintMonths
+  tmElements_t tm;
+  breakTime(maintDate, tm);
+  uint16_t m = tm.Month - 1 + maintMonths;
+  tm.Year += m / 12;
+  tm.Month = m % 12 + 1;
+  return makeTime(tm);
+}
+
+void setMaintDue(bool due) {
+  if (due == maintDue) return;
+  maintDue = due;
+  if (!justFinished) showIdle = false;  // swap the idle picture
+  if (due && !maintSent) {
+    ntfySend("Time for printer maintenance", "Maintenance Due", "default");
+    maintSent = true;
+    saveMaint();
+  }
+}
+
+void handleMaintDone() {  // web page button: count again from now
+  maintDate = utc;
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  maintBase = stats.ok ? stats.printTime : -1;
+  xSemaphoreGive(dataMutex);
+  maintSent = false;
+  saveMaint();
+  maintUpdate();
+  server.sendHeader("Location", "/");
+  server.send(303);
+}
+
+String maintStatus() {  // "Last done: 2026-12-15 · Printed since: 12h"
+  String d = "--";
+  if (maintDate) {
+    time_t l = toLocal(maintDate);
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d", year(l), month(l), day(l));
+    d = buf;
+  }
+  String s = String(wcMaintLast) + ": " + d;
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  bool ok = stats.ok;
+  float t = stats.printTime;
+  xSemaphoreGive(dataMutex);
+  if (maintDate && ok && maintBase >= 0) s += " &middot; " + String(wcMaintSince) + ": " + String((uint32_t)((t - maintBase) / 3600)) + "h";
+  if (maintDue) s += " &middot; <span style='color:#ff9800'>" + String(wcMaintDueNow) + "</span>";
+  return s;
+}
+
+// ============================================================
 //  WIFI CONFIG AP SCREEN
 // ============================================================
 void configModeCallback(WiFiManager *myWiFiManager) {
@@ -1719,6 +1951,19 @@ String SendHTML(String savedPopup) {
   page.replace("%NTFY_TOKEN_VAL%", ntfyToken);
   page.replace("%NTFY_STALL_MIN_VAL%", String(ntfyStallMin));
 
+  // Maintenance
+  page.replace("%SEC_MAINT%", String(wcSecMaint));
+  page.replace("%MAINT_HOURS%", String(wcMaintHours));
+  page.replace("%MAINT_MONTHS%", String(wcMaintMonths));
+  page.replace("%MAINT_OFF%", String(wcMaintOff));
+  page.replace("%MAINT_HOURS_VAL%", String(maintHours));
+  page.replace("%MAINT_MONTHS_VAL%", String(maintMonths));
+  page.replace("%MAINT_STATUS%", maintStatus());
+  page.replace("%MAINT_DONE_BTN%", String(wcMaintDoneBtn));
+  page.replace("%MAINT_DONE_TITLE%", String(wcMaintDoneTitle));
+  page.replace("%MAINT_DONE_BODY%", String(wcMaintDoneBody));
+  page.replace("%MAINT_DONE_YES%", String(wcMaintDoneYes));
+
   // Save button
   page.replace("%SAVE_BTN%", String(wcSaveBtn));
 
@@ -1726,10 +1971,12 @@ String SendHTML(String savedPopup) {
 }
 
 void handlePrinterUpdate() {
+  String oldIP = printerIP;
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   if (server.hasArg("printerIP")) printerIP = server.arg("printerIP");
   if (server.hasArg("printerPort")) printerPort = server.arg("printerPort");
   xSemaphoreGive(dataMutex);
+  if (printerIP != oldIP) forgetStats();  // fetched again when it's found
   show24HR = server.hasArg("show24HR");
   invertColours = server.hasArg("invertColours");
   tzOverride = server.hasArg("tzOverride");
@@ -1754,6 +2001,14 @@ void handlePrinterUpdate() {
     ntfyToken.trim();
   }
   if (server.hasArg("ntfyStallMin")) ntfyStallMin = server.arg("ntfyStallMin").toInt();
+  uint16_t mh = server.hasArg("maintHours") ? constrain(server.arg("maintHours").toInt(), 0, 65535) : maintHours;
+  uint8_t mm = server.hasArg("maintMonths") ? constrain(server.arg("maintMonths").toInt(), 0, 255) : maintMonths;
+  if (mh != maintHours || mm != maintMonths) {  // new limits: may need telling again
+    maintHours = mh;
+    maintMonths = mm;
+    maintSent = false;
+    saveMaint();
+  }
 
   // Build the full ntfy URL
   if (!ntfyServer.startsWith("http://") && !ntfyServer.startsWith("https://")) {
@@ -1878,6 +2133,16 @@ void writeSettings() {  // NVS survives sketch and LittleFS uploads
   prefs.putInt("tzOvrOffset", tzOverrideOffset);  // NVS keys max 15 chars
   prefs.putUChar("thumbColour", thumbColour);
   prefs.putBool("thumbLayers", thumbLayers);
+  prefs.putUShort("maintHours", maintHours);
+  prefs.putUChar("maintMonths", maintMonths);
+  prefs.end();
+}
+
+void saveMaint() {  // last service, kept apart from the settings
+  prefs.begin("klippymon", false);
+  prefs.putULong("maintDate", maintDate);
+  prefs.putFloat("maintBase", maintBase);
+  prefs.putBool("maintSent", maintSent);
   prefs.end();
 }
 
@@ -1901,6 +2166,11 @@ void readSettings() {
     thumbColour = prefs.getUChar("thumbColour", thumbColour);
     thumbLayers = prefs.getBool("thumbLayers", thumbLayers);
   }
+  maintHours = prefs.getUShort("maintHours", maintHours);
+  maintMonths = prefs.getUChar("maintMonths", maintMonths);
+  maintDate = prefs.getULong("maintDate", maintDate);
+  maintBase = prefs.getFloat("maintBase", maintBase);
+  maintSent = prefs.getBool("maintSent", maintSent);
   if (prefs.isKey("netName")) strlcpy(netName, prefs.getString("netName").c_str(), sizeof(netName));
   prefs.end();
   if (!saved) {  // first boot: bring over the old LittleFS settings, if any
@@ -1952,6 +2222,8 @@ void readSettingsFile() {  // pre-4.2 settings in LittleFS
 
 String buildQueryURL(const String &base) {
   String url = base + printQuery;
+  if (hasPurifier) url += "&purifier";
+  if (hasQidiExhaust) url += "&output_pin+fan3&output_pin+fan2";
   if (hasChamber) {
     String encodedName = chamberSensorName;
     encodedName.replace(" ", "+");
@@ -2013,6 +2285,15 @@ void drawBmp(fs::FS &fs, const char *filename, int16_t x, int16_t y) {
     }
   }
   bmpFS.close();
+}
+
+void drawBmpCentred(const char *filename) {  // any size up to 110 x 110, centred in the graphic box
+  fs::File f = LittleFS.open(filename, "r");
+  if (!f) return;
+  f.seek(18);
+  int16_t w = read32(f), h = read32(f);
+  f.close();
+  drawBmp(LittleFS, filename, graphicX + (110 - w) / 2, graphicY + (110 - h) / 2);
 }
 
 uint16_t read16(fs::File &f) {

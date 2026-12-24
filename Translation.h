@@ -121,6 +121,20 @@ const char wcThumbColour[]      = "Thumbnail Colour";
 const char wcThumbLayers[]      = "Fill Thumbnail by Layer";
 const char wcThumbLayersHint[]  = "Unprinted layers are dimmed";
 
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Maintenance Due";
+const char wcSecMaint[]          = "Maintenance";
+const char wcMaintHours[]        = "Service every (print hours)";
+const char wcMaintMonths[]       = "Or every (months)";
+const char wcMaintOff[]          = "0 = off";
+const char wcMaintLast[]         = "Last done";
+const char wcMaintSince[]        = "Printed since";
+const char wcMaintDueNow[]       = "Due now";
+const char wcMaintDoneBtn[]      = "Maintenance Done";
+const char wcMaintDoneTitle[]    = "Maintenance done?";
+const char wcMaintDoneBody[]     = "Print hours and months start counting again from today.";
+const char wcMaintDoneYes[]      = "Yes, done";
+
 #endif // LANG_EN
 
 // =============================================================================
@@ -195,6 +209,20 @@ const char wcTzReceived[]       = "Reçu";  // as in "Received: UTC−8"
 const char wcThumbColour[]      = "Couleur de la vignette";
 const char wcThumbLayers[]      = "Remplir la vignette par couche";
 const char wcThumbLayersHint[]  = "Les couches non imprimées sont estompées";
+
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Entretien requis";
+const char wcSecMaint[]          = "Entretien";
+const char wcMaintHours[]        = "Entretien toutes les (heures d'impression)";
+const char wcMaintMonths[]       = "Ou tous les (mois)";
+const char wcMaintOff[]          = "0 = désactivé";
+const char wcMaintLast[]         = "Dernier entretien";
+const char wcMaintSince[]        = "Imprimé depuis";
+const char wcMaintDueNow[]       = "À faire";
+const char wcMaintDoneBtn[]      = "Entretien fait";
+const char wcMaintDoneTitle[]    = "Entretien fait ?";
+const char wcMaintDoneBody[]     = "Les heures d'impression et les mois repartent d'aujourd'hui.";
+const char wcMaintDoneYes[]      = "Oui, fait";
 
 #endif // LANG_FR
 
@@ -271,6 +299,20 @@ const char wcThumbColour[]      = "Vorschaubild-Farbe";
 const char wcThumbLayers[]      = "Vorschaubild schichtweise füllen";
 const char wcThumbLayersHint[]  = "Ungedruckte Schichten sind abgedunkelt";
 
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Wartung fällig";
+const char wcSecMaint[]          = "Wartung";
+const char wcMaintHours[]        = "Wartung alle (Druckstunden)";
+const char wcMaintMonths[]       = "Oder alle (Monate)";
+const char wcMaintOff[]          = "0 = aus";
+const char wcMaintLast[]         = "Zuletzt gewartet";
+const char wcMaintSince[]        = "Seitdem gedruckt";
+const char wcMaintDueNow[]       = "Jetzt fällig";
+const char wcMaintDoneBtn[]      = "Wartung erledigt";
+const char wcMaintDoneTitle[]    = "Wartung erledigt?";
+const char wcMaintDoneBody[]     = "Druckstunden und Monate zählen ab heute neu.";
+const char wcMaintDoneYes[]      = "Ja, erledigt";
+
 #endif // LANG_DE
 
 // =============================================================================
@@ -345,6 +387,20 @@ const char wcTzReceived[]       = "Recibido";  // as in "Received: UTC−8"
 const char wcThumbColour[]      = "Color de la miniatura";
 const char wcThumbLayers[]      = "Rellenar miniatura por capa";
 const char wcThumbLayersHint[]  = "Las capas sin imprimir se ven atenuadas";
+
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Toca mantenimiento";
+const char wcSecMaint[]          = "Mantenimiento";
+const char wcMaintHours[]        = "Mantenimiento cada (horas de impresión)";
+const char wcMaintMonths[]       = "O cada (meses)";
+const char wcMaintOff[]          = "0 = desactivado";
+const char wcMaintLast[]         = "Último mantenimiento";
+const char wcMaintSince[]        = "Impreso desde entonces";
+const char wcMaintDueNow[]       = "Toca ahora";
+const char wcMaintDoneBtn[]      = "Mantenimiento hecho";
+const char wcMaintDoneTitle[]    = "¿Mantenimiento hecho?";
+const char wcMaintDoneBody[]     = "Las horas de impresión y los meses vuelven a contar desde hoy.";
+const char wcMaintDoneYes[]      = "Sí, hecho";
 
 #endif // LANG_ES
 
@@ -421,6 +477,20 @@ const char wcThumbColour[]      = "Kleur miniatuur";
 const char wcThumbLayers[]      = "Miniatuur per laag vullen";
 const char wcThumbLayersHint[]  = "Niet geprinte lagen zijn gedimd";
 
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Onderhoud nodig";
+const char wcSecMaint[]          = "Onderhoud";
+const char wcMaintHours[]        = "Onderhoud elke (printuren)";
+const char wcMaintMonths[]       = "Of elke (maanden)";
+const char wcMaintOff[]          = "0 = uit";
+const char wcMaintLast[]         = "Laatst gedaan";
+const char wcMaintSince[]        = "Sindsdien geprint";
+const char wcMaintDueNow[]       = "Nu nodig";
+const char wcMaintDoneBtn[]      = "Onderhoud gedaan";
+const char wcMaintDoneTitle[]    = "Onderhoud gedaan?";
+const char wcMaintDoneBody[]     = "Printuren en maanden tellen vanaf vandaag opnieuw.";
+const char wcMaintDoneYes[]      = "Ja, gedaan";
+
 #endif // LANG_NL
 
 // =============================================================================
@@ -495,6 +565,20 @@ const char wcTzReceived[]       = "Recebido";  // as in "Received: UTC−8"
 const char wcThumbColour[]      = "Cor da miniatura";
 const char wcThumbLayers[]      = "Preencher miniatura por camada";
 const char wcThumbLayersHint[]  = "Camadas não impressas ficam escurecidas";
+
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Manutenção devida";
+const char wcSecMaint[]          = "Manutenção";
+const char wcMaintHours[]        = "Manutenção a cada (horas de impressão)";
+const char wcMaintMonths[]       = "Ou a cada (meses)";
+const char wcMaintOff[]          = "0 = desligado";
+const char wcMaintLast[]         = "Última manutenção";
+const char wcMaintSince[]        = "Impresso desde então";
+const char wcMaintDueNow[]       = "Já devida";
+const char wcMaintDoneBtn[]      = "Manutenção feita";
+const char wcMaintDoneTitle[]    = "Manutenção feita?";
+const char wcMaintDoneBody[]     = "As horas de impressão e os meses voltam a contar a partir de hoje.";
+const char wcMaintDoneYes[]      = "Sim, feita";
 
 #endif // LANG_PT
 
@@ -571,6 +655,20 @@ const char wcThumbColour[]      = "Küçük resim rengi";
 const char wcThumbLayers[]      = "Küçük resmi katmana göre doldur";
 const char wcThumbLayersHint[]  = "Basılmamış katmanlar soluk görünür";
 
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Bakım zamanı";
+const char wcSecMaint[]          = "Bakım";
+const char wcMaintHours[]        = "Bakım aralığı (baskı saati)";
+const char wcMaintMonths[]       = "Veya her (ay)";
+const char wcMaintOff[]          = "0 = kapalı";
+const char wcMaintLast[]         = "Son bakım";
+const char wcMaintSince[]        = "O zamandan beri baskı";
+const char wcMaintDueNow[]       = "Şimdi gerekli";
+const char wcMaintDoneBtn[]      = "Bakım yapıldı";
+const char wcMaintDoneTitle[]    = "Bakım yapıldı mı?";
+const char wcMaintDoneBody[]     = "Baskı saatleri ve aylar bugünden itibaren yeniden sayılır.";
+const char wcMaintDoneYes[]      = "Evet, yapıldı";
+
 #endif // LANG_TR
 
 // =============================================================================
@@ -645,6 +743,20 @@ const char wcTzReceived[]       = "Ricevuto";  // as in "Received: UTC−8"
 const char wcThumbColour[]      = "Colore miniatura";
 const char wcThumbLayers[]      = "Riempi miniatura per strato";
 const char wcThumbLayersHint[]  = "Gli strati non stampati sono attenuati";
+
+// ── Maintenance ──────────────────────────────────────────────────────────
+const char strMaintDue[]         = "Manutenzione dovuta";
+const char wcSecMaint[]          = "Manutenzione";
+const char wcMaintHours[]        = "Manutenzione ogni (ore di stampa)";
+const char wcMaintMonths[]       = "Oppure ogni (mesi)";
+const char wcMaintOff[]          = "0 = disattivato";
+const char wcMaintLast[]         = "Ultima manutenzione";
+const char wcMaintSince[]        = "Stampato da allora";
+const char wcMaintDueNow[]       = "Da fare ora";
+const char wcMaintDoneBtn[]      = "Manutenzione fatta";
+const char wcMaintDoneTitle[]    = "Manutenzione fatta?";
+const char wcMaintDoneBody[]     = "Le ore di stampa e i mesi ripartono da oggi.";
+const char wcMaintDoneYes[]      = "Sì, fatta";
 
 #endif // LANG_IT
 

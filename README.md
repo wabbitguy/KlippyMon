@@ -1,4 +1,4 @@
-# KlippyMon v5.0
+# KlippyMon v5.3
 ### A Klipper 3D Printer Monitor for the ESP32 CYD (Cheap Yellow Display)
 
 **Wabbit Wanch Design © 2026**
@@ -16,7 +16,7 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Thumbnail preview fetched directly from Moonraker
 - Print filename display
 - Automatic chamber temperature detection (QIDI, Creality K1 series, and others)
-- Push notifications via ntfy (print complete and stall/jam alerts)
+- Push notifications via ntfy (print complete, paused, stall/jam and maintenance alerts)
 - Seven language support (English, French, German, Spanish, Dutch, Portuguese, Italian, Turkish)
 - Dark-themed web UI for configuration — no recompiling needed
 - Auto-detection of printer temperature limits
@@ -37,6 +37,8 @@ KlippyMon turns a budget ESP32 CYD into a dedicated 3D printer monitor for Klipp
 - Print Cancelled screen, separate from Print Failed
 - Print thumbnail sits on a grey card so black prints show up
 - Fill Thumbnail by Layer: the thumbnail starts dimmed and fills in with colour as the print goes
+- Exhaust, recirculation and auxiliary fan speeds (Snapmaker U1 and QIDI)
+- Maintenance reminders by print hours, months, or both
 
 ---
 
@@ -186,17 +188,43 @@ Recompile and flash after changing the language.
 
 ## Chamber Temperature
 
-KlippyMon automatically detects whether your printer has a chamber temperature sensor. If one is found, the chamber temperature is displayed on the left side of the screen during printing — no configuration required.
+KlippyMon automatically detects whether your printer has a chamber temperature sensor. If one is found, the chamber temperature is displayed on the left side of the screen — no configuration required.
 
 Supported chamber sensor names:
 - `heater_generic hot` — QIDI Tech printers
 - `heater_generic chamber` / `heater_generic Chamber`
 - `temperature_sensor chamber` / `temperature_sensor Chamber`
 - `temperature_sensor chamber_temp` — Creality K1 / K1C / K1 Max
+- `temperature_sensor cavity` — Snapmaker U1
 
 If your printer's chamber sensor uses a different name in `printer.cfg`, it will not be detected automatically.
 
 The chamber temperature displays in **white** when the chamber is at ambient temperature and **red** when the chamber heater is actively heating.
+
+---
+
+## Fan Speeds
+
+On the Snapmaker U1 and QIDI printers, fan speeds are shown on the right side of the screen. No configuration is needed. Each one appears only while its fan is running, so a blank space means it's off.
+
+| Label | Printer | Fan |
+|-------|---------|-----|
+| EXH | Snapmaker U1 | Top cover exhaust fan |
+| RECRC | Snapmaker U1 | Top cover recirculation fan |
+| EXH | QIDI | Filter exhaust fan (`fan3`) |
+| AUX | QIDI | Side cooling fan (`fan2`) |
+
+The U1's fans are only reported with the top cover connected. Other printers name their fans differently, so nothing is shown for them.
+
+---
+
+## Maintenance Reminders
+
+In the web UI's Maintenance section, set a service interval in print hours, months, or both (0 = off). Counting starts when you turn it on. Print hours come from the printer's print history.
+
+When maintenance is due, the idle screen shows the maintenance picture, and one ntfy message is sent if ntfy is enabled. After servicing, press **Maintenance Done** on the web page to start the next interval.
+
+The picture is `Maintenance.bmp` in the data folder, so upload the data folder again if you're updating from an earlier version.
 
 ---
 
@@ -249,7 +277,9 @@ KlippyMon works with any Klipper printer running Moonraker. Thus should work wit
 KlippyMon can send push notifications to your phone and smartwatch when:
 
 1. **A print completes** — you'll get a notification with the filename and total print time
-2. **The print stalls** — no progress for the configured timeout (default 2 minutes) — useful for detecting filament jams, runouts, or filament changes
+2. **The print stalls** — no progress for the configured timeout (default 2 minutes) — useful for detecting filament jams and runouts
+3. **The print pauses** — M600, filament runout, or paused by hand
+4. **Maintenance is due** — if you've set a service interval (see [Maintenance Reminders](#maintenance-reminders))
 
 Notifications are sent via **ntfy** — a free, open source push notification service. You have two options:
 
@@ -394,4 +424,4 @@ ntfy app is developed by [Philipp Heckel](https://github.com/binwiederhier/ntfy)
 
 ---
 
-*KlippyMon v5.0 © 2026 Wabbit Wanch Design*
+*KlippyMon v5.3 © 2026 Wabbit Wanch Design*

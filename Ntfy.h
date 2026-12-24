@@ -10,6 +10,7 @@ static uint32_t ntfyLastProgressTime = 0;
 static float    ntfyLastProgress     = 0.0f;
 static bool     ntfyStallFired       = false;
 static bool     ntfyDoneFired        = false;
+static bool     ntfyPauseFired       = false;
 
 // Toolhead position baseline — used alongside progress% so a plateau in
 // display_status.progress (which is byte-position based when no M73 is
@@ -86,6 +87,15 @@ void ntfyCheckStall(float currentProgress, float x, float y, float z, float e) {
       ntfyStallFired = true;
     }
   }
+}
+
+// One alert per pause (M600, runout, or paused by hand)
+void ntfyCheckPause(bool paused) {
+  if (paused) {
+    if (!ntfyPauseFired) ntfySend("Print is paused and waiting for you", "Print Paused", "high");
+    ntfyLastProgressTime = millis();  // no stall alert while paused
+  }
+  ntfyPauseFired = paused;
 }
 
 void ntfyPrintComplete(const String& rawPath, float totalSecs) {
